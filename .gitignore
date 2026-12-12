@@ -1,0 +1,54 @@
+# Unity-generated root directories
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Bb]uild/
+/[Bb]uilds/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/[Ee]vidence/
+/[Ee]xported[Gg]radle/
+
+# IDE and local development files
+/.vs/
+/.idea/
+/.vscode/
+/.gradle/
+/.utmp/
+/*.csproj
+/*.sln
+/*.slnx
+/*.unityproj
+/*.user
+/*.userprefs
+/*.pidb
+/*.booproj
+/*.suo
+/*.tmp
+/*.svd
+/*.opendb
+/*.VC.db
+
+# Android output and private signing / local toolchain settings
+*.apk
+*.aab
+*.apks
+*.keystore
+*.jks
+**/local.properties
+/gradle.properties.local
+/.env
+/.env.local
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Unity upgrade reports
+/UpgradeLog.htm
+/Docs
+/Docs/Packets
+/Evidence/
