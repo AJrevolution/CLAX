@@ -2,29 +2,24 @@
 
 An Android Vulkan graphics-engineering portfolio project targeting Google Pixel 4.
 
-
-## Build prerequisites
-
-- Unity 6000.5.6f1 with Android Build Support, Android SDK & NDK Tools and OpenJDK.
-- A Windows development PC and a physical Android ARM64 device supporting Vulkan.
-- Unity-managed Android tools; exact installed versions in ProjectState.md.
-
 ## Build and run
 
-1. Open the repository root using the pinned Unity version.
-2. In File > Build Profiles, activate Android and verify the build configuration
-   against ProjectState.md and the Packet 1A implementation guide.
-3. Use `Assets/CLAX/Scenes/VulkanBringUp.unity` as the enabled startup scene.
-4. Build an ARM64 IL2CPP, Linear, Vulkan-only development APK into `Builds/Android/`.
-5. Install on the Pixel 4 and verify visible rendering and `[CLAX][Startup]` logs.
+- Unity 6000.5.6f1 with Android Build Support, Android SDK & NDK Tools and OpenJDK.
+- Open the repository root. In File > Build Profiles, activate Android.
+- Use `Assets/CLAX/Scenes/VulkanBringUp.unity` as the enabled startup scene.
+- Build a Vulkan-only, ARM64 IL2CPP, Linear development APK (minimum API 26,
+  target API 36) into `Builds/Android/` and install on the Pixel 4.
+- Check `[CLAX][Startup]` and `[CLAX][SRP]` in the Unity player log.
 
+## Current renderer
+
+Manual CLAX Scriptable Render Pipeline (clear/present only). The pipeline asset
+is `Assets/CLAX/Runtime/Rendering/ClaxRenderPipeline.asset`, assigned in Graphics
+settings. The expected output is the camera's solid background colour; scene
+geometry is intentionally not drawn yet. No Render Graph, URP or HDRP.
 
 ## Repository layout
 
-- `Assets/CLAX/`: project-owned scenes and runtime source.
+- `Assets/CLAX/`: project-owned scenes, runtime source and rendering assets.
 - `Packages/`, `ProjectSettings/`: Unity dependencies and configuration.
-- `Docs/`: specification, packets, implementations and actual project state.
 - `Builds/`, `Evidence/`: local generated outputs, excluded from Git.
-
-No external art assets or third-party runtime packages have been intentionally
-added for Packet 1A; Unity template dependencies are recorded in Packages/.
