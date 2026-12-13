@@ -1,0 +1,15 @@
+#pragma kernel TransformValues
+
+RWStructuredBuffer<uint> _Values;
+uint _LogicalCount;
+
+[numthreads(64, 1, 1)]
+void TransformValues(uint3 dispatchThreadID : SV_DispatchThreadID)
+{
+    uint index = dispatchThreadID.x;
+    if (index >= _LogicalCount)
+        return;
+
+    uint value = _Values[index];
+    _Values[index] = value * 3u + 7u;
+}
