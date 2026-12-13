@@ -6,9 +6,11 @@ namespace CLAX.Rendering
 {
     public sealed class ClaxRenderPipeline : RenderPipeline
     {
+        private static readonly ShaderTagId OpaquePass = new ShaderTagId("ClaxOpaque");
+
         private readonly CommandBuffer _commands = new CommandBuffer
         {
-            name = "CLAX Camera Clear"
+            name = "CLAX Camera Opaque"
         };
 
         private bool _hasReportedGameRender;
@@ -52,9 +54,12 @@ namespace CLAX.Rendering
             BeginCameraRendering(context, camera);
             try
             {
-                context.SetupCameraProperties(camera);
+                bool hasCullingParameters = camera.TryGetCullingParameters(out var cullingParameters);
+                CullingResults cullingResults = default;
+                if (hasCullingParameters)
+                    cullingResults = context.Cull(ref cullingParameters);
 
-                // CameraTarget is relative to the current camera, not a fixed screen.
+                context.SetupCameraProperties(camera);
                 _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
                 _commands.SetViewport(camera.pixelRect);
 
@@ -62,18 +67,36 @@ namespace CLAX.Rendering
                 if (QualitySettings.activeColorSpace == ColorSpace.Linear)
                     clearColor = clearColor.linear;
                 clearColor.a = 1f;
-
-                // Unity's conventional depth clear; do not use raw Vulkan Z here.
                 _commands.ClearRenderTarget(true, true, clearColor);
+
+                if (hasCullingParameters)
+                {
+                    var sortingSettings = new SortingSettings(camera)
+                    {
+                        criteria = SortingCriteria.CommonOpaque
+                    };
+                    var drawingSettings = new DrawingSettings(OpaquePass, sortingSettings)
+                    {
+                        enableDynamicBatching = false,
+                        enableInstancing = false
+                    };
+                    var filteringSettings = new FilteringSettings(
+                        RenderQueueRange.opaque, camera.cullingMask);
+                    var listParameters = new RendererListParams(
+                        cullingResults, drawingSettings, filteringSettings);
+                    RendererList opaqueList = context.CreateRendererList(ref listParameters);
+                    _commands.DrawRendererList(opaqueList);
+                }
+
                 context.ExecuteCommandBuffer(_commands);
                 _commands.Clear();
                 context.Submit();
 
-                if (!_hasReportedGameRender && camera.cameraType == CameraType.Game &&
-                    Application.isPlaying)
+                if (!_hasReportedGameRender && hasCullingParameters &&
+                    camera.cameraType == CameraType.Game && Application.isPlaying)
                 {
                     _hasReportedGameRender = true;
-                    Debug.Log("[CLAX][SRP] ClaxRenderPipeline active; first Game camera clear submitted.");
+                    Debug.Log("[CLAX][SRP] ClaxRenderPipeline active; first Game camera clear and opaque renderer list submitted.");
                 }
             }
             catch
