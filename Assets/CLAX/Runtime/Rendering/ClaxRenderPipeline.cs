@@ -15,6 +15,14 @@ namespace CLAX.Rendering
 
         private bool _hasReportedGameRender;
 
+        private readonly NativeSubpassProof _nativeSubpassProof;
+
+        public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial)
+        {
+            if (enableNativeSubpassProof)
+                _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
+        }
+
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
         {
             BeginContextRendering(context, cameras);
@@ -54,6 +62,16 @@ namespace CLAX.Rendering
             BeginCameraRendering(context, camera);
             try
             {
+                if (camera.cameraType == CameraType.Game && _nativeSubpassProof != null &&
+                    _nativeSubpassProof.TryRecord(context, camera, _commands))
+                {
+                    context.ExecuteCommandBuffer(_commands);
+                    _commands.Clear();
+                    context.Submit();
+                    _nativeSubpassProof.ReportSubmitted();
+                    return;
+                }
+
                 bool hasCullingParameters = camera.TryGetCullingParameters(out var cullingParameters);
                 CullingResults cullingResults = default;
                 if (hasCullingParameters)
@@ -113,7 +131,10 @@ namespace CLAX.Rendering
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 _commands.Release();
+                _nativeSubpassProof?.Dispose();
+            }
 
             base.Dispose(disposing);
         }

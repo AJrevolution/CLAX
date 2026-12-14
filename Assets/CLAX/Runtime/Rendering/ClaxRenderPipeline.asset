@@ -12,3 +12,5 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bf8c1adfab582ec4ba4f33ab680648bc, type: 3}
   m_Name: ClaxRenderPipeline
   m_EditorClassIdentifier: Assembly-CSharp::CLAX.Rendering.ClaxRenderPipelineAsset
+  _enableNativeSubpassProof: 0
+  _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
