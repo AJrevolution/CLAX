@@ -17,10 +17,16 @@ namespace CLAX.Rendering
 
         private readonly NativeSubpassProof _nativeSubpassProof;
 
-        public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial)
+        private readonly GpuInstanceRenderer _gpuInstances;
+
+        public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
+            bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
+
+            if (enableGpuInstances && instanceCount != 0)
+                _gpuInstances = new GpuInstanceRenderer(instanceMesh, instanceMaterial, instanceCount);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -86,6 +92,8 @@ namespace CLAX.Rendering
                     clearColor = clearColor.linear;
                 clearColor.a = 1f;
                 _commands.ClearRenderTarget(true, true, clearColor);
+                
+                bool recordedInstances = false;
 
                 if (hasCullingParameters)
                 {
@@ -104,11 +112,17 @@ namespace CLAX.Rendering
                         cullingResults, drawingSettings, filteringSettings);
                     RendererList opaqueList = context.CreateRendererList(ref listParameters);
                     _commands.DrawRendererList(opaqueList);
+
+                    if (camera.cameraType == CameraType.Game && _gpuInstances != null)
+                        recordedInstances = _gpuInstances.TryRecord(_commands);
                 }
 
                 context.ExecuteCommandBuffer(_commands);
                 _commands.Clear();
                 context.Submit();
+                
+                if (recordedInstances)
+                    _gpuInstances.ReportSubmitted();
 
                 if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
@@ -134,6 +148,7 @@ namespace CLAX.Rendering
             {
                 _commands.Release();
                 _nativeSubpassProof?.Dispose();
+                _gpuInstances?.Dispose();
             }
 
             base.Dispose(disposing);

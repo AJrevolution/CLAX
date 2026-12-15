@@ -9,9 +9,16 @@ namespace CLAX.Rendering
         [SerializeField] private bool _enableNativeSubpassProof;
         [SerializeField] private Material _nativeSubpassMaterial;
 
+        [Header("GPU Instances")]
+        [SerializeField] private bool _enableGpuInstances;
+        [SerializeField] private Mesh _instanceMesh;
+        [SerializeField] private Material _instanceMaterial;
+        [SerializeField, Range(0, 2048)] private int _instanceCount = 32;
+
         protected override RenderPipeline CreatePipeline()
         {
-            return new ClaxRenderPipeline(_enableNativeSubpassProof, _nativeSubpassMaterial);
+            return new ClaxRenderPipeline(_enableNativeSubpassProof, _nativeSubpassMaterial,
+                _enableGpuInstances, _instanceMesh, _instanceMaterial, _instanceCount);
         }
     }
 }
