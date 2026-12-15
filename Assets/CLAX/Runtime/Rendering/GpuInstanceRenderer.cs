@@ -12,6 +12,7 @@ namespace CLAX.Rendering
         private const int Stride = 48;
         private const int MaxCount = 2048;
         private const int Submesh = 0;
+        private const int ArgsOffset = 0;
         private static readonly int InstancesId = Shader.PropertyToID("_Instances");
 
         [StructLayout(LayoutKind.Sequential)]
@@ -26,29 +27,42 @@ namespace CLAX.Rendering
         private readonly Mesh _mesh;
         private readonly Material _material;
         private readonly int _count;
+        private readonly bool _useIndirect;
 
         private GraphicsBuffer _buffer;
+        private GraphicsBuffer _indirectArgs;
+        private GraphicsBuffer.IndirectDrawIndexedArgs _uploadedArgs;
         private MaterialPropertyBlock _properties;
         private int _pass;
         private bool _unavailable;
         private bool _reportedSubmission;
 
-        public GpuInstanceRenderer(Mesh mesh, Material material, int count)
+        public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect)
         {
             _mesh = mesh;
             _material = material;
             _count = count;
+            _useIndirect = useIndirect;
         }
+
+        private string Mode => _useIndirect ? "Indirect" : "Direct";
 
         public bool TryRecord(CommandBuffer commands)
         {
             if (!EnsureReady())
                 return false;
 
-            // The buffer has exactly _count records and the draw starts at ID 0.
-            // This command uses the shared indexed mesh, not CPU matrix arrays.
-            commands.DrawMeshInstancedProcedural(
-                _mesh, Submesh, _material, _pass, _count, _properties);
+            if (_useIndirect)
+            {
+                commands.DrawMeshInstancedIndirect(
+                    _mesh, Submesh, _material, _pass, _indirectArgs, ArgsOffset, _properties);
+            }
+            else
+            {
+                commands.DrawMeshInstancedProcedural(
+                    _mesh, Submesh, _material, _pass, _count, _properties);
+            }
+
             return true;
         }
 
@@ -57,7 +71,12 @@ namespace CLAX.Rendering
             if (_unavailable || _count == 0)
                 return false;
             if (_buffer != null)
+            {
+                if (_useIndirect && (_indirectArgs == null || !_indirectArgs.IsValid()))
+                    return Disable("Indirect argument buffer is invalid.");
+
                 return true;
+            }
 
             try
             {
@@ -67,6 +86,9 @@ namespace CLAX.Rendering
                 if (Application.platform == RuntimePlatform.Android &&
                     SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan)
                     return Disable("Android requires Vulkan.");
+
+                if (_useIndirect && !SystemInfo.supportsIndirectArgumentsBuffer)
+                    return Disable("Indirect arguments are unsupported.");
 
                 if (!SystemInfo.supportsInstancing || !SystemInfo.supportsComputeShaders ||
                     SystemInfo.graphicsShaderLevel < 45 ||
@@ -98,11 +120,46 @@ namespace CLAX.Rendering
                 if (bytes > SystemInfo.maxGraphicsBufferSize)
                     return Disable($"Buffer requires {bytes} bytes; exceeds reported maximum.");
 
+                if (_useIndirect)
+                {
+                    int argsStride = GraphicsBuffer.IndirectDrawIndexedArgs.size;
+                    int actualArgsStride = UnsafeUtility.SizeOf<GraphicsBuffer.IndirectDrawIndexedArgs>();
+                    if (argsStride != 20 || actualArgsStride != argsStride)
+                        return Disable($"Unexpected indexed argument layout; CPU={actualArgsStride}; API={argsStride}; expected 20 bytes.");
+
+                    if (argsStride > SystemInfo.maxGraphicsBufferSize)
+                        return Disable("Indexed argument buffer exceeds reported maximum size.");
+                }
+
                 InstanceData[] data = CreateInitialData(_count);
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _count, Stride);
                 _buffer.SetData(data);
                 _properties = new MaterialPropertyBlock();
                 _properties.SetBuffer(InstancesId, _buffer);
+
+                if (_useIndirect)
+                {
+                    var args = new GraphicsBuffer.IndirectDrawIndexedArgs
+                    {
+                        indexCountPerInstance = _mesh.GetIndexCount(Submesh),
+                        instanceCount = (uint)_count,
+                        startIndex = _mesh.GetIndexStart(Submesh),
+                        baseVertexIndex = _mesh.GetBaseVertex(Submesh),
+                        startInstance = 0u
+                    };
+
+                    if (args.instanceCount > (uint)_buffer.count)
+                        return Disable("Indirect instance count exceeds buffer capacity.");
+
+                    _indirectArgs = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments,
+                        1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
+                    if (!_indirectArgs.IsValid())
+                        return Disable("Indirect argument buffer creation failed.");
+
+                    _indirectArgs.SetData(new[] { args });
+                    _uploadedArgs = args;
+                }
+
                 return true;
             }
             catch (Exception exception)
@@ -163,7 +220,7 @@ namespace CLAX.Rendering
         {
             _unavailable = true;
             ReleaseResources();
-            Debug.LogWarning($"{Prefix} SKIPPED; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+            Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
             return false;
         }
 
@@ -173,9 +230,20 @@ namespace CLAX.Rendering
                 return;
 
             _reportedSubmission = true;
-            Debug.Log($"{Prefix} Submitted; API={SystemInfo.graphicsDeviceType}; " +
-                      $"Count={_count}; Stride={Stride}; Capacity={_buffer.count}; " +
-                      $"Mesh={_mesh.name}; Submesh={Submesh}; Pass=GpuInstances");
+            uint submittedCount = _useIndirect ? _uploadedArgs.instanceCount : (uint)_count;
+            string argsInfo = _useIndirect
+                ? $"; ArgsIndexCount={_uploadedArgs.indexCountPerInstance}; " +
+                  $"ArgsInstanceCount={_uploadedArgs.instanceCount}; " +
+                  $"ArgsStartIndex={_uploadedArgs.startIndex}; " +
+                  $"ArgsBaseVertex={_uploadedArgs.baseVertexIndex}; " +
+                  $"ArgsStartInstance={_uploadedArgs.startInstance}; " +
+                  $"ArgsOffset={ArgsOffset}; ArgsStride={GraphicsBuffer.IndirectDrawIndexedArgs.size}"
+                : string.Empty;
+
+            Debug.Log($"{Prefix} Submitted; Mode={Mode}; API={SystemInfo.graphicsDeviceType}; " +
+                      $"Count={submittedCount}; RequestedCount={_count}; Stride={Stride}; " +
+                      $"Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
+                      $"Pass=GpuInstances{argsInfo}");
         }
 
         private void ReleaseResources()
@@ -185,6 +253,10 @@ namespace CLAX.Rendering
                 _properties.Clear();
                 _properties = null;
             }
+
+            _indirectArgs?.Dispose();
+            _indirectArgs = null;
+            _uploadedArgs = default;
 
             _buffer?.Dispose();
             _buffer = null;

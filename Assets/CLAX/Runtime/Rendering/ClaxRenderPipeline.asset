@@ -15,6 +15,7 @@ MonoBehaviour:
   _enableNativeSubpassProof: 0
   _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
   _enableGpuInstances: 1
+  _useIndirectInstances: 1
   _instanceMesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
   _instanceMaterial: {fileID: 2100000, guid: 5bf21ed93d85eca4d9eb1ccbfcdbdcda, type: 2}
   _instanceCount: 32

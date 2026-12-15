@@ -20,13 +20,15 @@ namespace CLAX.Rendering
         private readonly GpuInstanceRenderer _gpuInstances;
 
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
-            bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount)
+            bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
+            bool useIndirectInstances)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
 
             if (enableGpuInstances && instanceCount != 0)
-                _gpuInstances = new GpuInstanceRenderer(instanceMesh, instanceMaterial, instanceCount);
+                _gpuInstances = new GpuInstanceRenderer(
+                    instanceMesh, instanceMaterial, instanceCount, useIndirectInstances);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
