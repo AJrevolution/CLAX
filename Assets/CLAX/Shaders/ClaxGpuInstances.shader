@@ -27,18 +27,10 @@ Shader "CLAX/GpuInstances"
             #pragma instancing_options procedural:Setup
 
             #include "UnityCG.cginc"
-
-            struct InstanceData
-            {
-                float4 positionScale;
-                float4 rotation;
-                float4 color;
-            };
+            #include "InstanceData.hlsl"
 
             StructuredBuffer<InstanceData> _Instances;
 
-            // Procedural instancing variant hook. We do not populate Unity's
-            // object matrices: all instance transforms are explicit below.
             void Setup() { }
 
             struct Attributes
@@ -61,8 +53,6 @@ Shader "CLAX/GpuInstances"
 
             Varyings Vert(Attributes input)
             {
-                // Raw non-XR draw instance ID; no Unity object matrix or
-                // per-instance constant-buffer arrays are consumed here.
                 InstanceData instance = _Instances[input.instanceID];
                 float3 scaled = input.positionOS * instance.positionScale.w;
                 float3 positionWS = RotateByQuaternion(scaled, instance.rotation)

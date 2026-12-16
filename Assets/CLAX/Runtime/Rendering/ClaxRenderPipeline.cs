@@ -21,14 +21,15 @@ namespace CLAX.Rendering
 
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
-            bool useIndirectInstances)
+            bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
 
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(
-                    instanceMesh, instanceMaterial, instanceCount, useIndirectInstances);
+                    instanceMesh, instanceMaterial, instanceCount, useIndirectInstances,
+                    enableInstanceMotion, instanceMotionShader);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -84,6 +85,11 @@ namespace CLAX.Rendering
                 CullingResults cullingResults = default;
                 if (hasCullingParameters)
                     cullingResults = context.Cull(ref cullingParameters);
+                
+                bool recordedMotion = false;
+                bool recordedInstances = hasCullingParameters &&
+                    camera.cameraType == CameraType.Game && _gpuInstances != null &&
+                    _gpuInstances.TryPrepareFrame(_commands, out recordedMotion);
 
                 context.SetupCameraProperties(camera);
                 _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
@@ -93,9 +99,7 @@ namespace CLAX.Rendering
                 if (QualitySettings.activeColorSpace == ColorSpace.Linear)
                     clearColor = clearColor.linear;
                 clearColor.a = 1f;
-                _commands.ClearRenderTarget(true, true, clearColor);
-                
-                bool recordedInstances = false;
+                _commands.ClearRenderTarget(true, true, clearColor);               
 
                 if (hasCullingParameters)
                 {
@@ -115,16 +119,16 @@ namespace CLAX.Rendering
                     RendererList opaqueList = context.CreateRendererList(ref listParameters);
                     _commands.DrawRendererList(opaqueList);
 
-                    if (camera.cameraType == CameraType.Game && _gpuInstances != null)
-                        recordedInstances = _gpuInstances.TryRecord(_commands);
+                    if (recordedInstances)
+                        _gpuInstances.RecordDraw(_commands);
                 }
 
                 context.ExecuteCommandBuffer(_commands);
                 _commands.Clear();
                 context.Submit();
-                
+
                 if (recordedInstances)
-                    _gpuInstances.ReportSubmitted();
+                    _gpuInstances.ReportSubmitted(recordedMotion);
 
                 if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)

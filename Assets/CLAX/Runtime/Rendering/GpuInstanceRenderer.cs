@@ -14,6 +14,12 @@ namespace CLAX.Rendering
         private const int Submesh = 0;
         private const int ArgsOffset = 0;
         private static readonly int InstancesId = Shader.PropertyToID("_Instances");
+        private const string MotionKernel = "UpdateInstances";
+        private const int MotionThreads = 64;
+        private const double MotionPeriod = 4.0;
+        private static readonly int RestInstancesId = Shader.PropertyToID("_RestInstances");
+        private static readonly int LogicalCountId = Shader.PropertyToID("_LogicalCount");
+        private static readonly int PhaseId = Shader.PropertyToID("_Phase");
 
         [StructLayout(LayoutKind.Sequential)]
         private struct InstanceData
@@ -28,30 +34,93 @@ namespace CLAX.Rendering
         private readonly Material _material;
         private readonly int _count;
         private readonly bool _useIndirect;
+        private readonly bool _enableMotion;
+        private readonly ComputeShader _motionShader;
 
         private GraphicsBuffer _buffer;
+        private GraphicsBuffer _restInstances;
         private GraphicsBuffer _indirectArgs;
         private GraphicsBuffer.IndirectDrawIndexedArgs _uploadedArgs;
         private MaterialPropertyBlock _properties;
         private int _pass;
         private bool _unavailable;
         private bool _reportedSubmission;
+        private int _motionKernel;
+        private int _motionGroups;
+        private bool _hasSimulationEpoch;
+        private double _simulationEpoch;
+        private int _lastSimulationFrame;
+        private bool _hasAnimatedPose;
 
-        public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect)
+        public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect,
+            bool enableMotion, ComputeShader motionShader)
         {
             _mesh = mesh;
             _material = material;
             _count = count;
             _useIndirect = useIndirect;
+            _enableMotion = enableMotion;
+            _motionShader = motionShader;
+
+#if UNITY_EDITOR
+            if (_enableMotion)
+                UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+#endif
         }
 
         private string Mode => _useIndirect ? "Indirect" : "Direct";
 
-        public bool TryRecord(CommandBuffer commands)
+        private string MotionMode => _enableMotion ? "Moving" : "Static";
+
+#if UNITY_EDITOR
+        private void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
         {
+            if (state == UnityEditor.PlayModeStateChange.ExitingEditMode ||
+                state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
+                _hasSimulationEpoch = false;
+        }
+#endif
+
+        public bool TryPrepareFrame(CommandBuffer commands, out bool recordedMotion)
+        {
+            recordedMotion = false;
             if (!EnsureReady())
                 return false;
 
+            if (!_enableMotion)
+                return true;
+
+            float phase = 0f;
+            if (Application.isPlaying)
+            {
+                if (_hasSimulationEpoch && _lastSimulationFrame == Time.frameCount)
+                    return true;
+
+                if (_hasSimulationEpoch)
+                {
+                    double elapsed = Math.Max(0.0, Time.timeAsDouble - _simulationEpoch);
+                    phase = (float)((elapsed % MotionPeriod) * (2.0 * Math.PI / MotionPeriod));
+                }
+            }
+            else if (!_hasAnimatedPose)
+            {
+                return true;
+            }
+
+            commands.BeginSample("CLAX Instance Motion");
+            commands.SetComputeBufferParam(_motionShader, _motionKernel, RestInstancesId, _restInstances);
+            commands.SetComputeBufferParam(_motionShader, _motionKernel, InstancesId, _buffer);
+            commands.SetComputeIntParam(_motionShader, LogicalCountId, _count);
+            commands.SetComputeFloatParam(_motionShader, PhaseId, phase);
+            commands.DispatchCompute(_motionShader, _motionKernel, _motionGroups, 1, 1);
+            commands.EndSample("CLAX Instance Motion");
+
+            recordedMotion = true;
+            return true;
+        }
+
+        public void RecordDraw(CommandBuffer commands)
+        {
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
@@ -62,8 +131,6 @@ namespace CLAX.Rendering
                 commands.DrawMeshInstancedProcedural(
                     _mesh, Submesh, _material, _pass, _count, _properties);
             }
-
-            return true;
         }
 
         private bool EnsureReady()
@@ -72,6 +139,12 @@ namespace CLAX.Rendering
                 return false;
             if (_buffer != null)
             {
+                if (!_buffer.IsValid())
+                    return Disable("Instance state buffer is invalid.");
+
+                if (_enableMotion && (_restInstances == null || !_restInstances.IsValid()))
+                    return Disable("Rest instance buffer is invalid.");
+
                 if (_useIndirect && (_indirectArgs == null || !_indirectArgs.IsValid()))
                     return Disable("Indirect argument buffer is invalid.");
 
@@ -120,6 +193,27 @@ namespace CLAX.Rendering
                 if (bytes > SystemInfo.maxGraphicsBufferSize)
                     return Disable($"Buffer requires {bytes} bytes; exceeds reported maximum.");
 
+                if (_enableMotion)
+                {
+                    if (_motionShader == null || !_motionShader.HasKernel(MotionKernel))
+                        return Disable($"Assign a compute shader with kernel {MotionKernel}.");
+
+                    if (SystemInfo.maxComputeBufferInputsCompute < 2)
+                        return Disable("Motion requires two compute buffer bindings.");
+
+                    _motionKernel = _motionShader.FindKernel(MotionKernel);
+                    if (!_motionShader.IsSupported(_motionKernel))
+                        return Disable($"Kernel {MotionKernel} is unsupported.");
+
+                    _motionShader.GetKernelThreadGroupSizes(_motionKernel,
+                        out uint threadsX, out uint threadsY, out uint threadsZ);
+                    if (threadsX != (uint)MotionThreads || threadsY != 1u || threadsZ != 1u)
+                        return Disable($"Unexpected motion group size {threadsX}x{threadsY}x{threadsZ}.");
+
+                    int groupWidth = (int)threadsX;
+                    _motionGroups = (_count + groupWidth - 1) / groupWidth;
+                }
+
                 if (_useIndirect)
                 {
                     int argsStride = GraphicsBuffer.IndirectDrawIndexedArgs.size;
@@ -133,7 +227,18 @@ namespace CLAX.Rendering
 
                 InstanceData[] data = CreateInitialData(_count);
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _count, Stride);
+                if (!_buffer.IsValid())
+                    return Disable("Instance state buffer creation failed.");
                 _buffer.SetData(data);
+
+                if (_enableMotion)
+                {
+                    _restInstances = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _count, Stride);
+                    if (!_restInstances.IsValid())
+                        return Disable("Rest instance buffer creation failed.");
+                    _restInstances.SetData(data);
+                }
+
                 _properties = new MaterialPropertyBlock();
                 _properties.SetBuffer(InstancesId, _buffer);
 
@@ -220,12 +325,33 @@ namespace CLAX.Rendering
         {
             _unavailable = true;
             ReleaseResources();
-            Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+            Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; " +
+                 $"API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
             return false;
         }
 
-        public void ReportSubmitted()
+        public void ReportSubmitted(bool recordedMotion)
         {
+            if (recordedMotion)
+            {
+                if (Application.isPlaying)
+                {
+                    if (!_hasSimulationEpoch)
+                    {
+                        _simulationEpoch = Time.timeAsDouble;
+                        _hasSimulationEpoch = true;
+                    }
+
+                    _lastSimulationFrame = Time.frameCount;
+                    _hasAnimatedPose = true;
+                }
+                else
+                {
+                    _hasSimulationEpoch = false;
+                    _hasAnimatedPose = false;
+                }
+            }
+
             if (_reportedSubmission || !Application.isPlaying)
                 return;
 
@@ -241,9 +367,9 @@ namespace CLAX.Rendering
                 : string.Empty;
 
             Debug.Log($"{Prefix} Submitted; Mode={Mode}; API={SystemInfo.graphicsDeviceType}; " +
-                      $"Count={submittedCount}; RequestedCount={_count}; Stride={Stride}; " +
-                      $"Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
-                      $"Pass=GpuInstances{argsInfo}");
+                $"Count={submittedCount}; RequestedCount={_count}; Stride={Stride}; " +
+                $"Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
+                $"Pass=GpuInstances{argsInfo}");
         }
 
         private void ReleaseResources()
@@ -257,13 +383,24 @@ namespace CLAX.Rendering
             _indirectArgs?.Dispose();
             _indirectArgs = null;
             _uploadedArgs = default;
-
+            _restInstances?.Dispose();
+            _restInstances = null;
+            _motionKernel = 0;
+            _motionGroups = 0;
+            _hasSimulationEpoch = false;
+            _simulationEpoch = 0.0;
+            _lastSimulationFrame = 0;
+            _hasAnimatedPose = false;
             _buffer?.Dispose();
             _buffer = null;
         }
 
         public void Dispose()
         {
+#if UNITY_EDITOR
+            if (_enableMotion)
+                UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+#endif
             _unavailable = true;
             ReleaseResources();
         }

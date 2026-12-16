@@ -1,0 +1,36 @@
+#pragma kernel UpdateInstances
+
+#include "../InstanceData.hlsl"
+
+StructuredBuffer<InstanceData> _RestInstances;
+RWStructuredBuffer<InstanceData> _Instances;
+uint _LogicalCount;
+float _Phase;
+
+float4 MultiplyQuaternions(float4 a, float4 b)
+{
+    return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz),
+                  a.w * b.w - dot(a.xyz, b.xyz));
+}
+
+[numthreads(64, 1, 1)]
+void UpdateInstances(uint3 dispatchThreadID : SV_DispatchThreadID)
+{
+    uint index = dispatchThreadID.x;
+    if (index >= _LogicalCount)
+        return;
+
+    InstanceData instance = _RestInstances[index];
+    float direction = (index & 1u) == 0u ? 1.0 : -1.0;
+    float amplitude = 0.45 * instance.positionScale.w;
+    float wave = sin(_Phase);
+
+    instance.positionScale.x += direction * amplitude * wave;
+    instance.positionScale.y += 0.5 * amplitude * (1.0 - cos(_Phase));
+
+    float halfYaw = direction * 1.0471975511965976 * wave * 0.5;
+    float4 yaw = float4(0.0, sin(halfYaw), 0.0, cos(halfYaw));
+    instance.rotation = normalize(MultiplyQuaternions(yaw, instance.rotation));
+
+    _Instances[index] = instance;
+}
