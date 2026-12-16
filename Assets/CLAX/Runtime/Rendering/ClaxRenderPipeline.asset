@@ -18,6 +18,8 @@ MonoBehaviour:
   _useIndirectInstances: 1
   _enableInstanceMotion: 1
   _instanceMotionShader: {fileID: 7200000, guid: 7d476b100c9413d4abf60e373ea07842, type: 3}
+  _enableInstanceCulling: 1
+  _instanceCullingShader: {fileID: 7200000, guid: b382c82def42b8a43a7d5d7c51a929ca, type: 3}
   _instanceMesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
   _instanceMaterial: {fileID: 2100000, guid: 5bf21ed93d85eca4d9eb1ccbfcdbdcda, type: 2}
   _instanceCount: 32

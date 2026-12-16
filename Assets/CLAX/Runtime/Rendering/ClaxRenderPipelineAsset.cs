@@ -14,6 +14,8 @@ namespace CLAX.Rendering
         [SerializeField] private bool _useIndirectInstances;
         [SerializeField] private bool _enableInstanceMotion;
         [SerializeField] private ComputeShader _instanceMotionShader;
+        [SerializeField] private bool _enableInstanceCulling;
+        [SerializeField] private ComputeShader _instanceCullingShader;
         [SerializeField] private Mesh _instanceMesh;
         [SerializeField] private Material _instanceMaterial;
         [SerializeField, Range(0, 2048)] private int _instanceCount = 32;
@@ -22,7 +24,8 @@ namespace CLAX.Rendering
         {
             return new ClaxRenderPipeline(_enableNativeSubpassProof, _nativeSubpassMaterial,
                 _enableGpuInstances, _instanceMesh, _instanceMaterial, _instanceCount,
-                _useIndirectInstances, _enableInstanceMotion, _instanceMotionShader);
+                _useIndirectInstances, _enableInstanceMotion, _instanceMotionShader,
+                _enableInstanceCulling, _instanceCullingShader);
         }
     }
 }

@@ -20,6 +20,14 @@ namespace CLAX.Rendering
         private static readonly int RestInstancesId = Shader.PropertyToID("_RestInstances");
         private static readonly int LogicalCountId = Shader.PropertyToID("_LogicalCount");
         private static readonly int PhaseId = Shader.PropertyToID("_Phase");
+        private const string CullingKernel = "CullInstances";
+        private const int CullingThreads = 64;
+        private const uint ArgsInstanceCountOffset = 4u;
+        private const string FixedPassName = "GpuInstances";
+        private const string CulledPassName = "GpuInstancesCulled";
+        private static readonly int VisibleIndicesId = Shader.PropertyToID("_VisibleIndices");
+        private static readonly int FrustumPlanesId = Shader.PropertyToID("_FrustumPlanes");
+        private static readonly int MeshSphereId = Shader.PropertyToID("_MeshSphere");
 
         [StructLayout(LayoutKind.Sequential)]
         private struct InstanceData
@@ -36,9 +44,12 @@ namespace CLAX.Rendering
         private readonly bool _useIndirect;
         private readonly bool _enableMotion;
         private readonly ComputeShader _motionShader;
+        private readonly bool _enableCulling;
+        private readonly ComputeShader _cullingShader;
 
         private GraphicsBuffer _buffer;
         private GraphicsBuffer _restInstances;
+        private GraphicsBuffer _visibleIndices;
         private GraphicsBuffer _indirectArgs;
         private GraphicsBuffer.IndirectDrawIndexedArgs _uploadedArgs;
         private MaterialPropertyBlock _properties;
@@ -51,9 +62,15 @@ namespace CLAX.Rendering
         private double _simulationEpoch;
         private int _lastSimulationFrame;
         private bool _hasAnimatedPose;
+        private int _cullingKernel;
+        private int _cullingGroups;
+        private Plane[] _frustumPlanes;
+        private Vector4[] _packedPlanes;
+        private Vector4 _meshSphere;
 
         public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect,
-            bool enableMotion, ComputeShader motionShader)
+            bool enableMotion, ComputeShader motionShader,
+            bool enableCulling, ComputeShader cullingShader)
         {
             _mesh = mesh;
             _material = material;
@@ -61,6 +78,8 @@ namespace CLAX.Rendering
             _useIndirect = useIndirect;
             _enableMotion = enableMotion;
             _motionShader = motionShader;
+            _enableCulling = enableCulling;
+            _cullingShader = cullingShader;
 
 #if UNITY_EDITOR
             if (_enableMotion)
@@ -69,8 +88,9 @@ namespace CLAX.Rendering
         }
 
         private string Mode => _useIndirect ? "Indirect" : "Direct";
-
         private string MotionMode => _enableMotion ? "Moving" : "Static";
+        private string CullingMode => _enableCulling ? "On" : "Off";
+        private string DrawPassName => _enableCulling ? CulledPassName : FixedPassName;
 
 #if UNITY_EDITOR
         private void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
@@ -81,20 +101,33 @@ namespace CLAX.Rendering
         }
 #endif
 
-        public bool TryPrepareFrame(CommandBuffer commands, out bool recordedMotion)
+        public bool TryPrepareFrame(Camera camera, CommandBuffer commands, out bool recordedMotion)
         {
             recordedMotion = false;
             if (!EnsureReady())
                 return false;
 
+            if (_enableCulling)
+                PackFrustumPlanes(camera);
+
+            recordedMotion = TryRecordMotion(commands);
+
+            if (_enableCulling)
+                RecordCulling(commands);
+
+            return true;
+        }
+
+        private bool TryRecordMotion(CommandBuffer commands)
+        {
             if (!_enableMotion)
-                return true;
+                return false;
 
             float phase = 0f;
             if (Application.isPlaying)
             {
                 if (_hasSimulationEpoch && _lastSimulationFrame == Time.frameCount)
-                    return true;
+                    return false;
 
                 if (_hasSimulationEpoch)
                 {
@@ -104,7 +137,7 @@ namespace CLAX.Rendering
             }
             else if (!_hasAnimatedPose)
             {
-                return true;
+                return false;
             }
 
             commands.BeginSample("CLAX Instance Motion");
@@ -115,8 +148,57 @@ namespace CLAX.Rendering
             commands.DispatchCompute(_motionShader, _motionKernel, _motionGroups, 1, 1);
             commands.EndSample("CLAX Instance Motion");
 
-            recordedMotion = true;
             return true;
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool IsFinite(Vector3 value)
+        {
+            return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
+        }
+
+        private void PackFrustumPlanes(Camera camera)
+        {
+            GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
+
+            for (int i = 0; i < _frustumPlanes.Length; i++)
+            {
+                Plane plane = _frustumPlanes[i];
+                Vector3 normal = plane.normal;
+                float length = normal.magnitude;
+                if (!IsFinite(normal) || !IsFinite(plane.distance) ||
+                    !IsFinite(length) || length <= 1e-6f)
+                {
+                    throw new InvalidOperationException($"Invalid frustum plane {i} for {camera.name}.");
+                }
+
+                normal /= length;
+                float distance = plane.distance / length;
+                if (!IsFinite(normal) || !IsFinite(distance))
+                    throw new InvalidOperationException($"Nonfinite frustum plane {i} for {camera.name}.");
+
+                _frustumPlanes[i].normal = normal;
+                _frustumPlanes[i].distance = distance;
+                _packedPlanes[i] = new Vector4(normal.x, normal.y, normal.z, distance);
+            }
+        }
+
+        private void RecordCulling(CommandBuffer commands)
+        {
+            commands.BeginSample("CLAX Instance Culling");
+            commands.SetBufferCounterValue(_visibleIndices, 0u);
+            commands.SetComputeBufferParam(_cullingShader, _cullingKernel, InstancesId, _buffer);
+            commands.SetComputeBufferParam(_cullingShader, _cullingKernel, VisibleIndicesId, _visibleIndices);
+            commands.SetComputeIntParam(_cullingShader, LogicalCountId, _count);
+            commands.SetComputeVectorArrayParam(_cullingShader, FrustumPlanesId, _packedPlanes);
+            commands.SetComputeVectorParam(_cullingShader, MeshSphereId, _meshSphere);
+            commands.DispatchCompute(_cullingShader, _cullingKernel, _cullingGroups, 1, 1);
+            commands.CopyCounterValue(_visibleIndices, _indirectArgs, ArgsInstanceCountOffset);
+            commands.EndSample("CLAX Instance Culling");
         }
 
         public void RecordDraw(CommandBuffer commands)
@@ -148,6 +230,9 @@ namespace CLAX.Rendering
                 if (_useIndirect && (_indirectArgs == null || !_indirectArgs.IsValid()))
                     return Disable("Indirect argument buffer is invalid.");
 
+                if (_enableCulling && (_visibleIndices == null || !_visibleIndices.IsValid()))
+                    return Disable("Visible index buffer is invalid.");
+
                 return true;
             }
 
@@ -155,6 +240,9 @@ namespace CLAX.Rendering
             {
                 if (_count < 0 || _count > MaxCount)
                     return Disable($"Count {_count} outside [0, {MaxCount}].");
+
+                if (_enableCulling && !_useIndirect)
+                    return Disable("GPU culling requires indirect rendering.");
 
                 if (Application.platform == RuntimePlatform.Android &&
                     SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan)
@@ -178,9 +266,17 @@ namespace CLAX.Rendering
                     !_material.shader.isSupported || !_material.enableInstancing)
                     return Disable("Assign supported CLAX/GpuInstances material with GPU instancing enabled.");
 
-                _pass = _material.FindPass("GpuInstances");
-                if (_pass < 0)
-                    return Disable("GpuInstances shader pass not found.");
+                int fixedPass = _material.FindPass(FixedPassName);
+                if (fixedPass < 0)
+                    return Disable($"{FixedPassName} shader pass not found.");
+
+                _pass = fixedPass;
+                if (_enableCulling)
+                {
+                    _pass = _material.FindPass(CulledPassName);
+                    if (_pass < 0 || _pass == fixedPass)
+                        return Disable($"{CulledPassName} shader pass not found.");
+                }
 
                 int actualStride = UnsafeUtility.SizeOf<InstanceData>();
                 if (actualStride != Stride ||
@@ -225,6 +321,44 @@ namespace CLAX.Rendering
                         return Disable("Indexed argument buffer exceeds reported maximum size.");
                 }
 
+                if (_enableCulling)
+                {
+                    if (SystemInfo.maxComputeBufferInputsVertex < 2 ||
+                        SystemInfo.maxComputeBufferInputsCompute < 3)
+                        return Disable("Culling requires two vertex and three compute buffer slots.");
+
+                    if (_cullingShader == null || !_cullingShader.HasKernel(CullingKernel))
+                        return Disable($"Assign a compute shader with kernel {CullingKernel}.");
+
+                    _cullingKernel = _cullingShader.FindKernel(CullingKernel);
+                    if (!_cullingShader.IsSupported(_cullingKernel))
+                        return Disable($"Kernel {CullingKernel} is unsupported.");
+
+                    _cullingShader.GetKernelThreadGroupSizes(_cullingKernel,
+                        out uint threadsX, out uint threadsY, out uint threadsZ);
+                    if (threadsX != (uint)CullingThreads || threadsY != 1u || threadsZ != 1u)
+                        return Disable($"Unexpected culling group size {threadsX}x{threadsY}x{threadsZ}.");
+
+                    int groupWidth = (int)threadsX;
+                    _cullingGroups = (_count + groupWidth - 1) / groupWidth;
+
+                    long visibleBytes = checked((long)_count * sizeof(uint));
+                    if (visibleBytes > SystemInfo.maxGraphicsBufferSize)
+                        return Disable("Visible index buffer exceeds reported maximum size.");
+
+                    Bounds bounds = _mesh.bounds;
+                    Vector3 centre = bounds.center;
+                    Vector3 extents = bounds.extents;
+                    float radius = extents.magnitude;
+                    if (!IsFinite(centre) || !IsFinite(extents) || !IsFinite(radius) ||
+                        extents.x < 0f || extents.y < 0f || extents.z < 0f)
+                        return Disable("Mesh bounds are invalid.");
+
+                    _meshSphere = new Vector4(centre.x, centre.y, centre.z, radius);
+                    _frustumPlanes = new Plane[6];
+                    _packedPlanes = new Vector4[6];
+                }
+
                 InstanceData[] data = CreateInitialData(_count);
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _count, Stride);
                 if (!_buffer.IsValid())
@@ -247,7 +381,7 @@ namespace CLAX.Rendering
                     var args = new GraphicsBuffer.IndirectDrawIndexedArgs
                     {
                         indexCountPerInstance = _mesh.GetIndexCount(Submesh),
-                        instanceCount = (uint)_count,
+                        instanceCount = _enableCulling ? 0u : (uint)_count,
                         startIndex = _mesh.GetIndexStart(Submesh),
                         baseVertexIndex = _mesh.GetBaseVertex(Submesh),
                         startInstance = 0u
@@ -263,6 +397,17 @@ namespace CLAX.Rendering
 
                     _indirectArgs.SetData(new[] { args });
                     _uploadedArgs = args;
+                }
+
+                if (_enableCulling)
+                {
+                    _visibleIndices = new GraphicsBuffer(GraphicsBuffer.Target.Append,
+                        _count, sizeof(uint));
+                    if (!_visibleIndices.IsValid() || _visibleIndices.count != _count ||
+                        _visibleIndices.stride != sizeof(uint))
+                        return Disable("Visible index buffer creation or layout check failed.");
+
+                    _properties.SetBuffer(VisibleIndicesId, _visibleIndices);
                 }
 
                 return true;
@@ -325,8 +470,8 @@ namespace CLAX.Rendering
         {
             _unavailable = true;
             ReleaseResources();
-            Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; " +
-                 $"API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+            Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
+                $"API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
             return false;
         }
 
@@ -356,20 +501,36 @@ namespace CLAX.Rendering
                 return;
 
             _reportedSubmission = true;
-            uint submittedCount = _useIndirect ? _uploadedArgs.instanceCount : (uint)_count;
-            string argsInfo = _useIndirect
-                ? $"; ArgsIndexCount={_uploadedArgs.indexCountPerInstance}; " +
-                  $"ArgsInstanceCount={_uploadedArgs.instanceCount}; " +
-                  $"ArgsStartIndex={_uploadedArgs.startIndex}; " +
-                  $"ArgsBaseVertex={_uploadedArgs.baseVertexIndex}; " +
-                  $"ArgsStartInstance={_uploadedArgs.startInstance}; " +
-                  $"ArgsOffset={ArgsOffset}; ArgsStride={GraphicsBuffer.IndirectDrawIndexedArgs.size}"
+            string countInfo = _enableCulling
+                ? "VisibleCount=GPU"
+                : $"Count={(_useIndirect ? _uploadedArgs.instanceCount : (uint)_count)}";
+
+            string argsInfo = string.Empty;
+            if (_useIndirect)
+            {
+                string argCountName = _enableCulling ? "InitialArgsInstanceCount" : "ArgsInstanceCount";
+                argsInfo = $"; ArgsIndexCount={_uploadedArgs.indexCountPerInstance}; " +
+                    $"{argCountName}={_uploadedArgs.instanceCount}; " +
+                    $"ArgsStartIndex={_uploadedArgs.startIndex}; " +
+                    $"ArgsBaseVertex={_uploadedArgs.baseVertexIndex}; " +
+                    $"ArgsStartInstance={_uploadedArgs.startInstance}; " +
+                    $"ArgsOffset={ArgsOffset}; ArgsStride={GraphicsBuffer.IndirectDrawIndexedArgs.size}";
+            }
+
+            string motionInfo = _enableMotion
+                ? $"; MotionKernel={MotionKernel}; MotionThreads={MotionThreads}x1x1; MotionGroups={_motionGroups}x1x1"
                 : string.Empty;
 
-            Debug.Log($"{Prefix} Submitted; Mode={Mode}; API={SystemInfo.graphicsDeviceType}; " +
-                $"Count={submittedCount}; RequestedCount={_count}; Stride={Stride}; " +
-                $"Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
-                $"Pass=GpuInstances{argsInfo}");
+            string cullingInfo = _enableCulling
+                ? $"; CullingKernel={CullingKernel}; CullingThreads={CullingThreads}x1x1; " +
+                  $"CullingGroups={_cullingGroups}x1x1; VisibleCapacity={_visibleIndices.count}; " +
+                  $"VisibleStride={sizeof(uint)}; CountOffset={ArgsInstanceCountOffset}"
+                : string.Empty;
+
+            Debug.Log($"{Prefix} Submitted; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
+                $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
+                $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
+                $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}");
         }
 
         private void ReleaseResources()
@@ -380,6 +541,13 @@ namespace CLAX.Rendering
                 _properties = null;
             }
 
+            _visibleIndices?.Dispose();
+            _visibleIndices = null;
+            _frustumPlanes = null;
+            _packedPlanes = null;
+            _meshSphere = default;
+            _cullingKernel = 0;
+            _cullingGroups = 0;
             _indirectArgs?.Dispose();
             _indirectArgs = null;
             _uploadedArgs = default;

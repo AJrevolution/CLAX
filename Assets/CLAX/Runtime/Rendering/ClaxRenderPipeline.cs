@@ -21,7 +21,8 @@ namespace CLAX.Rendering
 
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
-            bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader)
+            bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
+            bool enableInstanceCulling, ComputeShader instanceCullingShader)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
@@ -29,7 +30,8 @@ namespace CLAX.Rendering
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(
                     instanceMesh, instanceMaterial, instanceCount, useIndirectInstances,
-                    enableInstanceMotion, instanceMotionShader);
+                    enableInstanceMotion, instanceMotionShader,
+                    enableInstanceCulling, instanceCullingShader);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -89,7 +91,7 @@ namespace CLAX.Rendering
                 bool recordedMotion = false;
                 bool recordedInstances = hasCullingParameters &&
                     camera.cameraType == CameraType.Game && _gpuInstances != null &&
-                    _gpuInstances.TryPrepareFrame(_commands, out recordedMotion);
+                    _gpuInstances.TryPrepareFrame(camera, _commands, out recordedMotion);
 
                 context.SetupCameraProperties(camera);
                 _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);

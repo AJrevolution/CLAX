@@ -9,15 +9,15 @@ Shader "CLAX/GpuInstances"
             "Queue" = "Geometry"
         }
 
+        Cull Back
+        ZWrite On
+        ZTest LEqual
+        Blend Off
+
         Pass
         {
             Name "GpuInstances"
             Tags { "LightMode" = "ClaxGpuInstances" }
-
-            Cull Back
-            ZWrite On
-            ZTest LEqual
-            Blend Off
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -26,47 +26,35 @@ Shader "CLAX/GpuInstances"
             #pragma multi_compile_instancing
             #pragma instancing_options procedural:Setup
 
-            #include "UnityCG.cginc"
-            #include "InstanceData.hlsl"
-
-            StructuredBuffer<InstanceData> _Instances;
-
-            void Setup() { }
-
-            struct Attributes
-            {
-                float3 positionOS : POSITION;
-                uint instanceID : SV_InstanceID;
-            };
-
-            struct Varyings
-            {
-                float4 positionCS : SV_POSITION;
-                float4 color : COLOR0;
-            };
-
-            float3 RotateByQuaternion(float3 p, float4 q)
-            {
-                float3 t = 2.0 * cross(q.xyz, p);
-                return p + q.w * t + cross(q.xyz, t);
-            }
+            #include "InstanceVertex.hlsl"
 
             Varyings Vert(Attributes input)
             {
-                InstanceData instance = _Instances[input.instanceID];
-                float3 scaled = input.positionOS * instance.positionScale.w;
-                float3 positionWS = RotateByQuaternion(scaled, instance.rotation)
-                                    + instance.positionScale.xyz;
-
-                Varyings output;
-                output.positionCS = mul(UNITY_MATRIX_VP, float4(positionWS, 1.0));
-                output.color = instance.color;
-                return output;
+                return BuildInstanceVertex(input, _Instances[input.instanceID]);
             }
+            ENDHLSL
+        }
+        
+        Pass
+        {
+            Name "GpuInstancesCulled"
+            Tags { "LightMode" = "ClaxGpuInstancesCulled" }
 
-            float4 Frag(Varyings input) : SV_Target
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+
+            #include "InstanceVertex.hlsl"
+
+            StructuredBuffer<uint> _VisibleIndices;
+
+            Varyings Vert(Attributes input)
             {
-                return float4(input.color.rgb, 1.0);
+                uint index = _VisibleIndices[input.instanceID];
+                return BuildInstanceVertex(input, _Instances[index]);
             }
             ENDHLSL
         }
