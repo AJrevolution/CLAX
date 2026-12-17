@@ -87,7 +87,7 @@ namespace CLAX.Rendering
                 CullingResults cullingResults = default;
                 if (hasCullingParameters)
                     cullingResults = context.Cull(ref cullingParameters);
-                
+
                 bool recordedMotion = false;
                 bool recordedInstances = hasCullingParameters &&
                     camera.cameraType == CameraType.Game && _gpuInstances != null &&
@@ -101,7 +101,7 @@ namespace CLAX.Rendering
                 if (QualitySettings.activeColorSpace == ColorSpace.Linear)
                     clearColor = clearColor.linear;
                 clearColor.a = 1f;
-                _commands.ClearRenderTarget(true, true, clearColor);               
+                _commands.ClearRenderTarget(true, true, clearColor);           
 
                 if (hasCullingParameters)
                 {

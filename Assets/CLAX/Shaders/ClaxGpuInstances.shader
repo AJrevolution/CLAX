@@ -34,7 +34,7 @@ Shader "CLAX/GpuInstances"
             }
             ENDHLSL
         }
-        
+
         Pass
         {
             Name "GpuInstancesCulled"
