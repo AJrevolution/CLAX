@@ -22,7 +22,8 @@ namespace CLAX.Rendering
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
             bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
-            bool enableInstanceCulling, ComputeShader instanceCullingShader)
+            bool enableInstanceCulling, ComputeShader instanceCullingShader,
+            MechanicalProbeMode animationProbeMode, TextAsset animationProbeData, int animationProbeFrame)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
@@ -31,7 +32,8 @@ namespace CLAX.Rendering
                 _gpuInstances = new GpuInstanceRenderer(
                     instanceMesh, instanceMaterial, instanceCount, useIndirectInstances,
                     enableInstanceMotion, instanceMotionShader,
-                    enableInstanceCulling, instanceCullingShader);
+                    enableInstanceCulling, instanceCullingShader,
+                    animationProbeMode, animationProbeData, animationProbeFrame);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)

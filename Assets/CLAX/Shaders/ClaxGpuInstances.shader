@@ -58,6 +58,72 @@ Shader "CLAX/GpuInstances"
             }
             ENDHLSL
         }
+        
+        Pass
+        {
+            Name "ProbeRigidFixed"
+            Tags { "LightMode" = "ClaxProbeRigidFixed" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ProbeVert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+            #define CLAX_PROBE_RIGID 1
+            #include "MechanicalAnimationProbe.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ProbeRigidCulled"
+            Tags { "LightMode" = "ClaxProbeRigidCulled" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ProbeVert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+            #define CLAX_PROBE_RIGID 1
+            #define CLAX_PROBE_CULLED 1
+            #include "MechanicalAnimationProbe.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ProbeVatFixed"
+            Tags { "LightMode" = "ClaxProbeVatFixed" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ProbeVert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+            #define CLAX_PROBE_VAT 1
+            #include "MechanicalAnimationProbe.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ProbeVatCulled"
+            Tags { "LightMode" = "ClaxProbeVatCulled" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ProbeVert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+            #define CLAX_PROBE_VAT 1
+            #define CLAX_PROBE_CULLED 1
+            #include "MechanicalAnimationProbe.hlsl"
+            ENDHLSL
+        }
     }
     FallBack Off
 }

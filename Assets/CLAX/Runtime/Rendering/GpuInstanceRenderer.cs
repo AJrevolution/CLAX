@@ -46,6 +46,10 @@ namespace CLAX.Rendering
         private readonly ComputeShader _motionShader;
         private readonly bool _enableCulling;
         private readonly ComputeShader _cullingShader;
+        private readonly MechanicalProbeMode _probeMode;
+        private readonly TextAsset _probeData;
+        private readonly int _probeFrame;
+        private MechanicalAnimationProbe _animationProbe;
 
         private GraphicsBuffer _buffer;
         private GraphicsBuffer _restInstances;
@@ -70,7 +74,8 @@ namespace CLAX.Rendering
 
         public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect,
             bool enableMotion, ComputeShader motionShader,
-            bool enableCulling, ComputeShader cullingShader)
+            bool enableCulling, ComputeShader cullingShader,
+            MechanicalProbeMode probeMode, TextAsset probeData, int probeFrame)
         {
             _mesh = mesh;
             _material = material;
@@ -80,6 +85,9 @@ namespace CLAX.Rendering
             _motionShader = motionShader;
             _enableCulling = enableCulling;
             _cullingShader = cullingShader;
+            _probeMode = probeMode;
+            _probeData = probeData;
+            _probeFrame = probeFrame;
 
 #if UNITY_EDITOR
             if (_enableMotion)
@@ -90,7 +98,12 @@ namespace CLAX.Rendering
         private string Mode => _useIndirect ? "Indirect" : "Direct";
         private string MotionMode => _enableMotion ? "Moving" : "Static";
         private string CullingMode => _enableCulling ? "On" : "Off";
-        private string DrawPassName => _enableCulling ? CulledPassName : FixedPassName;
+        private string DrawPassName => _probeMode switch
+        {
+            MechanicalProbeMode.Rigid => _enableCulling ? "ProbeRigidCulled" : "ProbeRigidFixed",
+            MechanicalProbeMode.Vat => _enableCulling ? "ProbeVatCulled" : "ProbeVatFixed",
+            _ => _enableCulling ? CulledPassName : FixedPassName
+        };
 
 #if UNITY_EDITOR
         private void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
@@ -203,6 +216,8 @@ namespace CLAX.Rendering
 
         public void RecordDraw(CommandBuffer commands)
         {
+            _animationProbe?.BindFrame(_properties);
+
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
@@ -232,6 +247,10 @@ namespace CLAX.Rendering
 
                 if (_enableCulling && (_visibleIndices == null || !_visibleIndices.IsValid()))
                     return Disable("Visible index buffer is invalid.");
+                
+                if (_probeMode != MechanicalProbeMode.Off &&
+                    (_animationProbe == null || !_animationProbe.IsValid))
+                    return Disable("Animation probe resources are invalid.");
 
                 return true;
             }
@@ -240,6 +259,10 @@ namespace CLAX.Rendering
             {
                 if (_count < 0 || _count > MaxCount)
                     return Disable($"Count {_count} outside [0, {MaxCount}].");
+
+                if (_probeMode != MechanicalProbeMode.Off &&
+                    _probeMode != MechanicalProbeMode.Rigid && _probeMode != MechanicalProbeMode.Vat)
+                    return Disable("Invalid animation representation.");
 
                 if (_enableCulling && !_useIndirect)
                     return Disable("GPU culling requires indirect rendering.");
@@ -276,6 +299,13 @@ namespace CLAX.Rendering
                     _pass = _material.FindPass(CulledPassName);
                     if (_pass < 0 || _pass == fixedPass)
                         return Disable($"{CulledPassName} shader pass not found.");
+                }
+
+                if (_probeMode != MechanicalProbeMode.Off)
+                {
+                    _pass = _material.FindPass(DrawPassName);
+                    if (_pass < 0)
+                        return Disable($"{DrawPassName} shader pass not found.");
                 }
 
                 int actualStride = UnsafeUtility.SizeOf<InstanceData>();
@@ -410,6 +440,12 @@ namespace CLAX.Rendering
                     _properties.SetBuffer(VisibleIndicesId, _visibleIndices);
                 }
 
+                if (_probeMode != MechanicalProbeMode.Off)
+                {
+                    _animationProbe = new MechanicalAnimationProbe(_probeMode, _probeData, _probeFrame);
+                    _animationProbe.Initialize(_mesh, _enableCulling, _properties);
+                }
+
                 return true;
             }
             catch (Exception exception)
@@ -471,7 +507,7 @@ namespace CLAX.Rendering
             _unavailable = true;
             ReleaseResources();
             Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
-                $"API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+                $"Animation={_probeMode}; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
             return false;
         }
 
@@ -531,6 +567,8 @@ namespace CLAX.Rendering
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
                 $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}");
+            
+            _animationProbe?.ReportSubmitted(Mode, CullingMode);
         }
 
         private void ReleaseResources()
@@ -541,6 +579,8 @@ namespace CLAX.Rendering
                 _properties = null;
             }
 
+            _animationProbe?.Dispose();
+            _animationProbe = null;
             _visibleIndices?.Dispose();
             _visibleIndices = null;
             _frustumPlanes = null;

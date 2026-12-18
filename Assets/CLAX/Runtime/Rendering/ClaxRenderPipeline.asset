@@ -16,10 +16,13 @@ MonoBehaviour:
   _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
   _enableGpuInstances: 1
   _useIndirectInstances: 1
-  _enableInstanceMotion: 1
+  _enableInstanceMotion: 0
   _instanceMotionShader: {fileID: 7200000, guid: 7d476b100c9413d4abf60e373ea07842, type: 3}
-  _enableInstanceCulling: 1
+  _enableInstanceCulling: 0
   _instanceCullingShader: {fileID: 7200000, guid: b382c82def42b8a43a7d5d7c51a929ca, type: 3}
-  _instanceMesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+  _instanceMesh: {fileID: 4300000, guid: ffe88ad6e67294c4d9b45d87ef276e72, type: 2}
   _instanceMaterial: {fileID: 2100000, guid: 5bf21ed93d85eca4d9eb1ccbfcdbdcda, type: 2}
   _instanceCount: 32
+  _animationProbeMode: 2
+  _animationProbeData: {fileID: 4900000, guid: 23dc2acc50de5b347abdc3f879d394c8, type: 3}
+  _animationProbeFrame: -1
