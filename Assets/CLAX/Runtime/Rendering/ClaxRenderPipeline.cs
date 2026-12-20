@@ -22,7 +22,8 @@ namespace CLAX.Rendering
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
             bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
-            bool enableInstanceCulling, ComputeShader instanceCullingShader)
+            bool enableInstanceCulling, ComputeShader instanceCullingShader,
+            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
@@ -31,7 +32,8 @@ namespace CLAX.Rendering
                 _gpuInstances = new GpuInstanceRenderer(
                     instanceMesh, instanceMaterial, instanceCount, useIndirectInstances,
                     enableInstanceMotion, instanceMotionShader,
-                    enableInstanceCulling, instanceCullingShader);
+                    enableInstanceCulling, instanceCullingShader,
+                    enableRigidAnimation, rigidAnimationClip, animationTickOverride);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -101,7 +103,7 @@ namespace CLAX.Rendering
                 if (QualitySettings.activeColorSpace == ColorSpace.Linear)
                     clearColor = clearColor.linear;
                 clearColor.a = 1f;
-                _commands.ClearRenderTarget(true, true, clearColor);           
+                _commands.ClearRenderTarget(true, true, clearColor);
 
                 if (hasCullingParameters)
                 {

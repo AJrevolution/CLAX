@@ -20,12 +20,18 @@ namespace CLAX.Rendering
         [SerializeField] private Material _instanceMaterial;
         [SerializeField, Range(0, 2048)] private int _instanceCount = 32;
 
+        [Header("Rigid Animation")]
+        [SerializeField] private bool _enableRigidAnimation;
+        [SerializeField] private RigidAnimationClip _rigidAnimationClip;
+        [SerializeField, Range(-1, 15)] private int _animationTickOverride = -1;
+
         protected override RenderPipeline CreatePipeline()
         {
             return new ClaxRenderPipeline(_enableNativeSubpassProof, _nativeSubpassMaterial,
                 _enableGpuInstances, _instanceMesh, _instanceMaterial, _instanceCount,
                 _useIndirectInstances, _enableInstanceMotion, _instanceMotionShader,
-                _enableInstanceCulling, _instanceCullingShader);
+                _enableInstanceCulling, _instanceCullingShader,
+                _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride);
         }
     }
 }

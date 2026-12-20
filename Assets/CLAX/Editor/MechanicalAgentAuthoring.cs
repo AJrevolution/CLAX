@@ -63,16 +63,22 @@ namespace CLAX.Editor
             public Bounds bounds;
             public float maxPositionError;
             public float minNormalDot = 1f;
+            public float maxRigidPositionError;
+            public float minRigidNormalDot = 1f;
         }
 
         [MenuItem("CLAX/Assets/Generate Mechanical Agent")]
         private static void GenerateMesh()
         {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Generate the mesh outside Play Mode.");
+
             BakeData data = Build();
             if (!AssetDatabase.IsValidFolder("Assets/CLAX/Meshes"))
                 AssetDatabase.CreateFolder("Assets/CLAX", "Meshes");
 
-            Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath);
+            string previousGuid = AssetDatabase.AssetPathToGUID(MeshPath);
+            Mesh mesh = AssetDatabase.LoadMainAssetAtPath(MeshPath) as Mesh;
             bool create = mesh == null;
             if (create)
             {
@@ -89,6 +95,17 @@ namespace CLAX.Editor
             mesh.SetUVs(1, data.ids);
             mesh.subMeshCount = 1;
             mesh.SetIndices(data.indices, MeshTopology.Triangles, 0, false, 0);
+            mesh.lodCount = 1;
+
+            SubMeshDescriptor submesh = mesh.GetSubMesh(0);
+            submesh.indexStart = 0;
+            submesh.indexCount = IndexCount;
+            submesh.baseVertex = 0;
+            submesh.firstVertex = 0;
+            submesh.vertexCount = VertexCount;
+            submesh.topology = MeshTopology.Triangles;
+            submesh.bounds = data.bounds;
+            mesh.SetSubMesh(0, submesh, MeshUpdateFlags.DontRecalculateBounds);
             mesh.bounds = data.bounds;
             ValidateMesh(mesh, data);
 
@@ -97,14 +114,20 @@ namespace CLAX.Editor
             else
                 EditorUtility.SetDirty(mesh);
             AssetDatabase.SaveAssets();
+            AssetDatabase.ImportAsset(MeshPath, ImportAssetOptions.ForceUpdate |
+                ImportAssetOptions.ForceSynchronousImport);
 
-            ValidateMesh(AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath), data);
+            mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath);
+            ValidateMesh(mesh, data);
+            string guid = AssetDatabase.AssetPathToGUID(MeshPath);
+            Require(!string.IsNullOrEmpty(guid) && (create || guid == previousGuid),
+                "Generated mesh GUID changed.");
             Selection.activeObject = mesh;
             Debug.Log($"[CLAX][AgentAuthoring] PASS; Mesh={mesh.name}; Vertices={VertexCount}; " +
                       $"Indices={IndexCount}; Parts={PartCount}; Clip={ClipName}; " +
                       $"Frames={FrameCount}; Rate={SamplesPerSecond}; Bounds={data.bounds}; " +
                       $"VATMaxPositionError={data.maxPositionError:G9}; " +
-                      $"VATMinNormalDot={data.minNormalDot:G9}", mesh);
+                      $"VATMinNormalDot={data.minNormalDot:G9}; GUID={guid}", mesh);
         }
 
         internal static BakeData Build()
@@ -153,9 +176,18 @@ namespace CLAX.Editor
                     ReferenceVertex(data, frame, i, out Vector3 p, out Vector3 n);
                     Vector3 rigidP = RotatePacked(data.positions[i], pose.rotation) + XYZ(pose.translation);
                     Vector3 rigidN = RotatePacked(data.normals[i], pose.rotation).normalized;
+                    float rigidError = Vector3.Distance(rigidP, p);
+                    float rigidDot = Mathf.Clamp(Vector3.Dot(rigidN, n), -1f, 1f);
                     Require(Finite(rigidP) && Finite(rigidN) &&
-                        Vector3.Distance(rigidP, p) <= 1e-4f && Vector3.Dot(rigidN, n) >= 0.9999f,
+                        rigidError <= 1e-4f && rigidDot >= 0.9999f,
                         $"Rigid sample mismatch: frame {frame}, vertex {i}.");
+                    data.maxRigidPositionError = Mathf.Max(data.maxRigidPositionError, rigidError);
+                    data.minRigidNormalDot = Mathf.Min(data.minRigidNormalDot, rigidDot);
+
+                    if (frame == 0 || frame == FrameCount / 2)
+                        Require(Vector3.Distance(rigidP, data.positions[i]) <= 1e-4f &&
+                            Vector3.Dot(rigidN, data.normals[i]) >= 0.9999f,
+                            $"Rest sample mismatch: frame {frame}, vertex {i}.");
 
                     int offset = (frame * VertexCount + i) * 4;
                     WriteHalf(data.vatPositions, offset, p, 1f);
@@ -306,13 +338,33 @@ namespace CLAX.Editor
                 mesh.GetIndexCount(0) == IndexCount && mesh.GetBaseVertex(0) == 0u &&
                 mesh.GetIndexStart(0) == 0u && mesh.indexFormat == IndexFormat.UInt16,
                 "Generated mesh metadata differs from the authoring data.");
+            SubMeshDescriptor submesh = mesh.GetSubMesh(0);
+            Require(submesh.indexStart == 0 && submesh.indexCount == IndexCount &&
+                submesh.baseVertex == 0 && submesh.firstVertex == 0 &&
+                submesh.vertexCount == VertexCount && submesh.topology == MeshTopology.Triangles,
+                "Generated submesh descriptor differs from the authoring data.");
+            Require(mesh.lodCount == 1, "Generated mesh must have one LOD.");
+            MeshLodRange lod = mesh.GetLod(0, 0);
+            Require(lod.indexStart == 0u && lod.indexCount == IndexCount,
+                "Generated mesh LOD range differs from submesh 0.");
+            Require(mesh.HasVertexAttribute(VertexAttribute.Position) &&
+                mesh.GetVertexAttributeDimension(VertexAttribute.Position) == 3 &&
+                mesh.GetVertexAttributeFormat(VertexAttribute.Position) == VertexAttributeFormat.Float32 &&
+                mesh.HasVertexAttribute(VertexAttribute.Normal) &&
+                mesh.GetVertexAttributeDimension(VertexAttribute.Normal) == 3 &&
+                mesh.GetVertexAttributeFormat(VertexAttribute.Normal) == VertexAttributeFormat.Float32 &&
+                mesh.HasVertexAttribute(VertexAttribute.TexCoord1) &&
+                mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord1) == 2 &&
+                mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord1) == VertexAttributeFormat.Float32,
+                "Generated mesh vertex attribute layout differs.");
             var ids = new List<Vector2>(VertexCount);
             mesh.GetUVs(1, ids);
             Vector3[] positions = mesh.vertices;
             Vector3[] normals = mesh.normals;
             int[] indices = mesh.GetIndices(0);
-            Require(ids.Count == VertexCount && normals.Length == VertexCount &&
-                indices.Length == IndexCount, "Generated mesh channels are incomplete.");
+            Require(positions.Length == VertexCount && ids.Count == VertexCount &&
+                normals.Length == VertexCount && indices.Length == IndexCount,
+                "Generated mesh channels are incomplete.");
             for (int i = 0; i < VertexCount; i++)
             {
                 Require(positions[i].Equals(data.positions[i]) && normals[i].Equals(data.normals[i]) &&
@@ -321,7 +373,10 @@ namespace CLAX.Editor
             for (int i = 0; i < IndexCount; i++)
                 Require(indices[i] == data.indices[i], $"Generated mesh index differs at {i}.");
             Require(mesh.bounds.center.Equals(data.bounds.center) &&
-                mesh.bounds.extents.Equals(data.bounds.extents), "Animated bounds were not retained.");
+                mesh.bounds.extents.Equals(data.bounds.extents) &&
+                submesh.bounds.center.Equals(data.bounds.center) &&
+                submesh.bounds.extents.Equals(data.bounds.extents),
+                "Animated mesh or submesh bounds were not retained.");
         }
 
         private static void Require(bool condition, string message)

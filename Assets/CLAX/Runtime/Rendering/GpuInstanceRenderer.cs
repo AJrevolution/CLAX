@@ -46,7 +46,11 @@ namespace CLAX.Rendering
         private readonly ComputeShader _motionShader;
         private readonly bool _enableCulling;
         private readonly ComputeShader _cullingShader;
+        private readonly bool _enableRigidAnimation;
+        private readonly RigidAnimationClip _rigidAnimationClip;
+        private readonly int _animationTickOverride;
 
+        private RigidAnimationPlayback _animation;
         private GraphicsBuffer _buffer;
         private GraphicsBuffer _restInstances;
         private GraphicsBuffer _visibleIndices;
@@ -70,7 +74,8 @@ namespace CLAX.Rendering
 
         public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect,
             bool enableMotion, ComputeShader motionShader,
-            bool enableCulling, ComputeShader cullingShader)
+            bool enableCulling, ComputeShader cullingShader,
+            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride)
         {
             _mesh = mesh;
             _material = material;
@@ -80,9 +85,12 @@ namespace CLAX.Rendering
             _motionShader = motionShader;
             _enableCulling = enableCulling;
             _cullingShader = cullingShader;
+            _enableRigidAnimation = enableRigidAnimation;
+            _rigidAnimationClip = rigidAnimationClip;
+            _animationTickOverride = animationTickOverride;
 
 #if UNITY_EDITOR
-            if (_enableMotion)
+            if (_enableMotion || _enableRigidAnimation)
                 UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
 #endif
         }
@@ -90,14 +98,27 @@ namespace CLAX.Rendering
         private string Mode => _useIndirect ? "Indirect" : "Direct";
         private string MotionMode => _enableMotion ? "Moving" : "Static";
         private string CullingMode => _enableCulling ? "On" : "Off";
-        private string DrawPassName => _enableCulling ? CulledPassName : FixedPassName;
+        private string AnimationMode => _enableRigidAnimation ? "Rigid" : "Off";
+        private string SelectedFixedPass => _enableRigidAnimation
+            ? RigidAnimationPlayback.FixedPassName : FixedPassName;
+        private string SelectedCulledPass => _enableRigidAnimation
+            ? RigidAnimationPlayback.CulledPassName : CulledPassName;
+        private string DrawPassName => _enableCulling ? SelectedCulledPass : SelectedFixedPass;
 
 #if UNITY_EDITOR
         private void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
         {
             if (state == UnityEditor.PlayModeStateChange.ExitingEditMode ||
                 state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
-                _hasSimulationEpoch = false;
+            {
+                if (_enableRigidAnimation)
+                {
+                    ReleaseResources();
+                    _reportedSubmission = false;
+                }
+                else
+                    _hasSimulationEpoch = false;
+            }
         }
 #endif
 
@@ -203,6 +224,7 @@ namespace CLAX.Rendering
 
         public void RecordDraw(CommandBuffer commands)
         {
+            _animation?.PrepareDraw(_properties);
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
@@ -232,6 +254,9 @@ namespace CLAX.Rendering
 
                 if (_enableCulling && (_visibleIndices == null || !_visibleIndices.IsValid()))
                     return Disable("Visible index buffer is invalid.");
+
+                if (_enableRigidAnimation && (_animation == null || !_animation.IsValid))
+                    return Disable("Rigid pose buffer is invalid.");
 
                 return true;
             }
@@ -266,16 +291,34 @@ namespace CLAX.Rendering
                     !_material.shader.isSupported || !_material.enableInstancing)
                     return Disable("Assign supported CLAX/GpuInstances material with GPU instancing enabled.");
 
-                int fixedPass = _material.FindPass(FixedPassName);
+                int fixedPass = _material.FindPass(SelectedFixedPass);
                 if (fixedPass < 0)
-                    return Disable($"{FixedPassName} shader pass not found.");
+                    return Disable($"{SelectedFixedPass} shader pass not found.");
 
                 _pass = fixedPass;
                 if (_enableCulling)
                 {
-                    _pass = _material.FindPass(CulledPassName);
+                    _pass = _material.FindPass(SelectedCulledPass);
                     if (_pass < 0 || _pass == fixedPass)
-                        return Disable($"{CulledPassName} shader pass not found.");
+                        return Disable($"{SelectedCulledPass} shader pass not found.");
+                }
+
+                if (_enableRigidAnimation)
+                {
+                    int slots = _enableCulling ? 3 : 2;
+                    if (SystemInfo.maxComputeBufferInputsVertex < slots)
+                        return Disable($"Rigid animation requires {slots} vertex buffer slots.");
+
+                    if (_rigidAnimationClip == null)
+                        return Disable("Assign a baked rigid animation clip.");
+
+                    _rigidAnimationClip.Validate(_mesh);
+                    if (_animationTickOverride < -1 ||
+                        _animationTickOverride >= _rigidAnimationClip.FrameCount)
+                        return Disable("Animation base tick override is outside the clip range.");
+
+                    if (_rigidAnimationClip.LogicalBytes > SystemInfo.maxGraphicsBufferSize)
+                        return Disable("Rigid pose buffer exceeds reported maximum size.");
                 }
 
                 int actualStride = UnsafeUtility.SizeOf<InstanceData>();
@@ -410,6 +453,12 @@ namespace CLAX.Rendering
                     _properties.SetBuffer(VisibleIndicesId, _visibleIndices);
                 }
 
+                if (_enableRigidAnimation)
+                {
+                    _animation = new RigidAnimationPlayback(_rigidAnimationClip, _animationTickOverride);
+                    _animation.Initialize(_rigidAnimationClip, _properties);
+                }
+
                 return true;
             }
             catch (Exception exception)
@@ -471,12 +520,14 @@ namespace CLAX.Rendering
             _unavailable = true;
             ReleaseResources();
             Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
-                $"API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+                $"Animation={AnimationMode}; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
             return false;
         }
 
         public void ReportSubmitted(bool recordedMotion)
         {
+            _animation?.ReportSubmitted();
+
             if (recordedMotion)
             {
                 if (Application.isPlaying)
@@ -530,7 +581,8 @@ namespace CLAX.Rendering
             Debug.Log($"{Prefix} Submitted; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
-                $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}");
+                $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}" +
+                (_animation != null ? _animation.SubmissionInfo : "; Animation=Off"));
         }
 
         private void ReleaseResources()
@@ -541,6 +593,8 @@ namespace CLAX.Rendering
                 _properties = null;
             }
 
+            _animation?.Dispose();
+            _animation = null;
             _visibleIndices?.Dispose();
             _visibleIndices = null;
             _frustumPlanes = null;
@@ -566,7 +620,7 @@ namespace CLAX.Rendering
         public void Dispose()
         {
 #if UNITY_EDITOR
-            if (_enableMotion)
+            if (_enableMotion || _enableRigidAnimation)
                 UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
 #endif
             _unavailable = true;

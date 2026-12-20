@@ -1,0 +1,191 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7cf73f29539912247a509ed14fcfa03e, type: 3}
+  m_Name: MechanicalIdleSweep
+  m_EditorClassIdentifier: Assembly-CSharp::CLAX.Rendering.RigidAnimationClip
+  _schemaVersion: 1
+  _mesh: {fileID: 4300000, guid: ffe88ad6e67294c4d9b45d87ef276e72, type: 2}
+  _clipName: IdleSweep
+  _partCount: 5
+  _frameCount: 16
+  _sampleRate: 8
+  _loop: 1
+  _vertexCount: 120
+  _indexCount: 180
+  _subMeshCount: 1
+  _topology: 0
+  _indexStart: 0
+  _baseVertex: 0
+  _animatedBounds:
+    m_Center: {x: 0, y: -0.017499983, z: 0}
+    m_Extent: {x: 0.49769357, y: 0.3775, z: 0.16416577}
+  _poses:
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.08339163, z: 0, w: 0.9965169}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.11661805, w: 0.9931769}
+    translation: {x: 0.019567251, y: 0.063355565, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.11661805, w: 0.9931769}
+    translation: {x: -0.019567251, y: 0.063355565, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.15365562, z: 0, w: 0.9881245}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.2142984, w: 0.97676826}
+    translation: {x: 0.024263203, y: 0.11940881, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.2142984, w: 0.97676826}
+    translation: {x: -0.024263203, y: 0.11940881, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.20019725, z: 0, w: 0.97975564}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.2784529, w: 0.9604499}
+    translation: {x: 0.021192491, y: 0.1569021, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.2784529, w: 0.9604499}
+    translation: {x: -0.021192491, y: 0.1569021, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
+    translation: {x: 0.018940806, y: 0.16992739, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
+    translation: {x: -0.018940806, y: 0.16992739, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.20019725, z: 0, w: 0.97975564}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.2784529, w: 0.9604499}
+    translation: {x: 0.021192491, y: 0.1569021, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.2784529, w: 0.9604499}
+    translation: {x: -0.021192491, y: 0.1569021, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.15365562, z: 0, w: 0.9881245}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.2142984, w: 0.97676826}
+    translation: {x: 0.024263203, y: 0.11940881, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.2142984, w: 0.97676826}
+    translation: {x: -0.024263203, y: 0.11940881, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.083391584, z: 0, w: 0.9965169}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.11661801, w: 0.9931769}
+    translation: {x: 0.019567251, y: 0.06335554, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.11661801, w: 0.9931769}
+    translation: {x: -0.019567251, y: 0.06335554, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.000000019072692, z: -0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.000000026701768, w: 1}
+    translation: {x: 0, y: -0.000000014901161, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.000000026701768, w: 1}
+    translation: {x: 0, y: -0.000000014901161, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.08339163, z: -0, w: 0.9965169}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.11661805, w: 0.9931769}
+    translation: {x: -0.033711016, y: -0.057099678, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.11661805, w: 0.9931769}
+    translation: {x: 0.033711016, y: -0.057099678, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.15365565, z: -0, w: 0.9881245}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.21429843, w: 0.97676826}
+    translation: {x: -0.07202396, y: -0.098283865, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.21429843, w: 0.97676826}
+    translation: {x: 0.07202396, y: -0.098283865, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.20019731, z: -0, w: 0.97975564}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.27845296, w: 0.9604499}
+    translation: {x: -0.101829976, y: -0.12123556, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.27845296, w: 0.9604499}
+    translation: {x: 0.101829976, y: -0.12123556, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.21643963, z: -0, w: 0.976296}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
+    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
+    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.20019725, z: -0, w: 0.97975564}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.2784529, w: 0.9604499}
+    translation: {x: -0.101829946, y: -0.12123554, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.2784529, w: 0.9604499}
+    translation: {x: 0.101829946, y: -0.12123554, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.15365557, z: -0, w: 0.9881245}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.21429831, w: 0.97676826}
+    translation: {x: -0.07202391, y: -0.09828382, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.21429831, w: 0.97676826}
+    translation: {x: 0.07202391, y: -0.09828382, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0.08339163, z: -0, w: 0.9965169}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.11661805, w: 0.9931769}
+    translation: {x: -0.033711016, y: -0.057099678, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.11661805, w: 0.9931769}
+    translation: {x: 0.033711016, y: -0.057099678, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}

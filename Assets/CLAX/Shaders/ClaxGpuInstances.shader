@@ -58,6 +58,51 @@ Shader "CLAX/GpuInstances"
             }
             ENDHLSL
         }
+
+        Pass
+        {
+            Name "GpuInstancesRigid"
+            Tags { "LightMode" = "ClaxGpuInstancesRigid" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+
+            #include "RigidAnimationVertex.hlsl"
+
+            Varyings Vert(RigidAttributes input)
+            {
+                return BuildRigidVertex(input, input.instanceID);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GpuInstancesRigidCulled"
+            Tags { "LightMode" = "ClaxGpuInstancesRigidCulled" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+
+            #include "RigidAnimationVertex.hlsl"
+
+            StructuredBuffer<uint> _VisibleIndices;
+
+            Varyings Vert(RigidAttributes input)
+            {
+                uint logicalId = _VisibleIndices[input.instanceID];
+                return BuildRigidVertex(input, logicalId);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }
