@@ -49,6 +49,9 @@ namespace CLAX.Rendering
         private readonly bool _enableRigidAnimation;
         private readonly RigidAnimationClip _rigidAnimationClip;
         private readonly int _animationTickOverride;
+        private readonly RigidAnimationClip _pulseClip;
+        private readonly ComputeShader _animationShader;
+        private readonly bool _enableScriptedPulses;
 
         private RigidAnimationPlayback _animation;
         private GraphicsBuffer _buffer;
@@ -75,7 +78,8 @@ namespace CLAX.Rendering
         public GpuInstanceRenderer(Mesh mesh, Material material, int count, bool useIndirect,
             bool enableMotion, ComputeShader motionShader,
             bool enableCulling, ComputeShader cullingShader,
-            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride)
+            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
+            RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses)
         {
             _mesh = mesh;
             _material = material;
@@ -88,6 +92,9 @@ namespace CLAX.Rendering
             _enableRigidAnimation = enableRigidAnimation;
             _rigidAnimationClip = rigidAnimationClip;
             _animationTickOverride = animationTickOverride;
+            _pulseClip = pulseClip;
+            _animationShader = animationShader;
+            _enableScriptedPulses = enableScriptedPulses;
 
 #if UNITY_EDITOR
             if (_enableMotion || _enableRigidAnimation)
@@ -122,16 +129,24 @@ namespace CLAX.Rendering
         }
 #endif
 
-        public bool TryPrepareFrame(Camera camera, CommandBuffer commands, out bool recordedMotion)
+        internal struct Submission
         {
-            recordedMotion = false;
+            internal bool recordedMotion;
+            internal RigidAnimationPlayback.Step animation;
+        }
+
+        public bool TryPrepareFrame(Camera camera, CommandBuffer commands, out Submission submission)
+        {
+            submission = default;
             if (!EnsureReady())
                 return false;
 
             if (_enableCulling)
                 PackFrustumPlanes(camera);
 
-            recordedMotion = TryRecordMotion(commands);
+            submission.recordedMotion = TryRecordMotion(commands);
+            if (_animation != null)
+                submission.animation = _animation.Record(commands);
 
             if (_enableCulling)
                 RecordCulling(commands);
@@ -224,7 +239,6 @@ namespace CLAX.Rendering
 
         public void RecordDraw(CommandBuffer commands)
         {
-            _animation?.PrepareDraw(_properties);
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
@@ -256,7 +270,7 @@ namespace CLAX.Rendering
                     return Disable("Visible index buffer is invalid.");
 
                 if (_enableRigidAnimation && (_animation == null || !_animation.IsValid))
-                    return Disable("Rigid pose buffer is invalid.");
+                    return Disable("Animation shader, poses or state are invalid.");
 
                 return true;
             }
@@ -305,20 +319,8 @@ namespace CLAX.Rendering
 
                 if (_enableRigidAnimation)
                 {
-                    int slots = _enableCulling ? 3 : 2;
-                    if (SystemInfo.maxComputeBufferInputsVertex < slots)
-                        return Disable($"Rigid animation requires {slots} vertex buffer slots.");
-
-                    if (_rigidAnimationClip == null)
-                        return Disable("Assign a baked rigid animation clip.");
-
-                    _rigidAnimationClip.Validate(_mesh);
-                    if (_animationTickOverride < -1 ||
-                        _animationTickOverride >= _rigidAnimationClip.FrameCount)
-                        return Disable("Animation base tick override is outside the clip range.");
-
-                    if (_rigidAnimationClip.LogicalBytes > SystemInfo.maxGraphicsBufferSize)
-                        return Disable("Rigid pose buffer exceeds reported maximum size.");
+                    _animation = new RigidAnimationPlayback(_mesh, _rigidAnimationClip, _pulseClip,
+                        _animationShader, _count, _enableCulling, _enableScriptedPulses, _animationTickOverride);
                 }
 
                 int actualStride = UnsafeUtility.SizeOf<InstanceData>();
@@ -453,11 +455,7 @@ namespace CLAX.Rendering
                     _properties.SetBuffer(VisibleIndicesId, _visibleIndices);
                 }
 
-                if (_enableRigidAnimation)
-                {
-                    _animation = new RigidAnimationPlayback(_rigidAnimationClip, _animationTickOverride);
-                    _animation.Initialize(_rigidAnimationClip, _properties);
-                }
+                _animation?.Initialize(_properties);
 
                 return true;
             }
@@ -520,15 +518,23 @@ namespace CLAX.Rendering
             _unavailable = true;
             ReleaseResources();
             Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
-                $"Animation={AnimationMode}; API={SystemInfo.graphicsDeviceType}; {reason} Using ordinary opaque renderer.");
+                $"Animation={AnimationMode}; API={SystemInfo.graphicsDeviceType}; " +
+                $"VertexSlotsAvailable={SystemInfo.maxComputeBufferInputsVertex}; " +
+                $"{reason} Using ordinary opaque renderer.");
             return false;
         }
 
-        public void ReportSubmitted(bool recordedMotion)
+        public void InvalidateSubmission()
         {
-            _animation?.ReportSubmitted();
+            if (_animation != null)
+                Disable("Animation execution is uncertain. Recreate the pipeline to reseed.");
+        }
 
-            if (recordedMotion)
+        public void ReportSubmitted(Submission submission)
+        {
+            _animation?.ReportSubmitted(submission.animation);
+
+            if (submission.recordedMotion)
             {
                 if (Application.isPlaying)
                 {
@@ -582,7 +588,7 @@ namespace CLAX.Rendering
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
                 $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}" +
-                (_animation != null ? _animation.SubmissionInfo : "; Animation=Off"));
+                (_animation != null ? _animation.SubmissionInfo(submission.animation) : "; Animation=Off"));
         }
 
         private void ReleaseResources()

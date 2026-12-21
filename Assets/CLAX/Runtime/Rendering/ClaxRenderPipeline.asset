@@ -16,7 +16,7 @@ MonoBehaviour:
   _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
   _enableGpuInstances: 1
   _useIndirectInstances: 1
-  _enableInstanceMotion: 1
+  _enableInstanceMotion: 0
   _instanceMotionShader: {fileID: 7200000, guid: 7d476b100c9413d4abf60e373ea07842, type: 3}
   _enableInstanceCulling: 1
   _instanceCullingShader: {fileID: 7200000, guid: b382c82def42b8a43a7d5d7c51a929ca, type: 3}
@@ -25,4 +25,7 @@ MonoBehaviour:
   _instanceCount: 32
   _enableRigidAnimation: 1
   _rigidAnimationClip: {fileID: 11400000, guid: 9325ae83913550b4baf170e172710700, type: 2}
+  _pulseClip: {fileID: 11400000, guid: b29dc749c627c2c41ac88ec6601a6906, type: 2}
+  _animationShader: {fileID: 7200000, guid: d4a46ddada920d94190c1b08ec141268, type: 3}
+  _enableScriptedPulses: 1
   _animationTickOverride: -1

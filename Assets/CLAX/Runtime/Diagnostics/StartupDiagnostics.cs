@@ -44,6 +44,7 @@ namespace CLAX.Diagnostics
                       $"ShaderLevel={SystemInfo.graphicsShaderLevel}");
             Debug.Log($"{Prefix} ReportedCapabilities: " +
                       $"ComputeShaders={SystemInfo.supportsComputeShaders}; " +
+                      $"VertexBufferInputs={SystemInfo.maxComputeBufferInputsVertex}; " +
                       $"Instancing={SystemInfo.supportsInstancing}; " +
                       $"AsyncGPUReadback={SystemInfo.supportsAsyncGPUReadback}; " +
                       $"IndirectArguments={SystemInfo.supportsIndirectArgumentsBuffer}");

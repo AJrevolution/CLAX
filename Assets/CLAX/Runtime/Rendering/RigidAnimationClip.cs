@@ -16,6 +16,8 @@ namespace CLAX.Rendering
 
     public sealed class RigidAnimationClip : ScriptableObject
     {
+        public enum Role { Idle, Pulse }
+
         public const int PoseStride = 32;
         private const int SchemaVersion = 1;
 
@@ -39,17 +41,29 @@ namespace CLAX.Rendering
         public int PartCount => _partCount;
         public int FrameCount => _frameCount;
         public int SampleRate => _sampleRate;
+        public bool Loop => _loop;
         public double Duration => (double)_frameCount / _sampleRate;
         public int PoseCount => _poses?.Length ?? 0;
         public long LogicalBytes => checked((long)PoseCount * PoseStride);
 
-        internal void Validate(Mesh mesh)
+        internal void Validate(Mesh mesh, Role role)
         {
             Require(_schemaVersion == SchemaVersion, "Unsupported rigid clip schema.");
             Require(mesh != null && _mesh == mesh, "Rigid clip does not reference the assigned mesh.");
-            Require(_clipName == "IdleSweep" && _partCount == 5 &&
-                _frameCount == 16 && _sampleRate == 8 && _loop,
-                "Invalid IdleSweep clip metadata.");
+            Require(_partCount == 5 && _sampleRate == 8, "Expected five parts at 8 Hz.");
+            switch (role)
+            {
+                case Role.Idle:
+                    Require(_clipName == "IdleSweep" && _frameCount == 16 && Loop,
+                        "Idle slot requires looping IdleSweep with 16 frames.");
+                    break;
+                case Role.Pulse:
+                    Require(_clipName == "MechanicalPulse" && _frameCount == 8 && !Loop,
+                        "Pulse slot requires non-looping MechanicalPulse with 8 frames.");
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(role));
+            }
             Require(_vertexCount == 120 && _indexCount == 180 &&
                 _subMeshCount == 1 && _topology == MeshTopology.Triangles &&
                 _indexStart == 0 && _baseVertex == 0 &&
@@ -96,9 +110,12 @@ namespace CLAX.Rendering
             }
         }
 
-        internal void Upload(GraphicsBuffer buffer)
+        internal void Upload(GraphicsBuffer buffer, int startRecord)
         {
-            buffer.SetData(_poses);
+            if (startRecord < 0 || checked(startRecord + PoseCount) > buffer.count ||
+                buffer.stride != PoseStride)
+                throw new ArgumentOutOfRangeException(nameof(startRecord));
+            buffer.SetData(_poses, 0, startRecord, PoseCount);
         }
 
         private static bool HasStream(Mesh mesh, VertexAttribute attribute, int dimension)
@@ -124,7 +141,8 @@ namespace CLAX.Rendering
         }
 
 #if UNITY_EDITOR
-        public void InitializeForBake(Mesh mesh, string clipName, int partCount, int frameCount,
+        public void InitializeForBake(Mesh mesh, Role role, string clipName, bool loop,
+            int partCount, int frameCount,
             int sampleRate, int vertexCount, int indexCount, Bounds bounds, RigidPartPose[] poses)
         {
             _schemaVersion = SchemaVersion;
@@ -133,7 +151,7 @@ namespace CLAX.Rendering
             _partCount = partCount;
             _frameCount = frameCount;
             _sampleRate = sampleRate;
-            _loop = true;
+            _loop = loop;
             _vertexCount = vertexCount;
             _indexCount = indexCount;
             _subMeshCount = mesh.subMeshCount;
@@ -143,12 +161,12 @@ namespace CLAX.Rendering
             _baseVertex = submesh.baseVertex;
             _animatedBounds = bounds;
             _poses = (RigidPartPose[])poses.Clone();
-            Validate(mesh);
+            Validate(mesh, role);
         }
 
-        public void ValidateBakedData(Mesh mesh, Bounds bounds, RigidPartPose[] expected)
+        public void ValidateBakedData(Mesh mesh, Role role, Bounds bounds, RigidPartPose[] expected)
         {
-            Validate(mesh);
+            Validate(mesh, role);
             Require(SameBounds(_animatedBounds, bounds) && expected.Length == PoseCount,
                 "Rigid clip differs from the current authoring data. Rebake the clip.");
             for (int i = 0; i < expected.Length; i++)

@@ -1,0 +1,111 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7cf73f29539912247a509ed14fcfa03e, type: 3}
+  m_Name: MechanicalPulse
+  m_EditorClassIdentifier: Assembly-CSharp::CLAX.Rendering.RigidAnimationClip
+  _schemaVersion: 1
+  _mesh: {fileID: 4300000, guid: ffe88ad6e67294c4d9b45d87ef276e72, type: 2}
+  _clipName: MechanicalPulse
+  _partCount: 5
+  _frameCount: 8
+  _sampleRate: 8
+  _loop: 0
+  _vertexCount: 120
+  _indexCount: 180
+  _subMeshCount: 1
+  _topology: 0
+  _indexStart: 0
+  _baseVertex: 0
+  _animatedBounds:
+    m_Center: {x: 0, y: -0.017499983, z: 0}
+    m_Extent: {x: 0.49769357, y: 0.3775, z: 0.16416577}
+  _poses:
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.1305262, z: 0, w: 0.9914449}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.18223552, w: 0.9832549}
+    translation: {x: -0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.18223552, w: 0.9832549}
+    translation: {x: 0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
+    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
+    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
+    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
+    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
+    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
+    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.1305262, z: 0, w: 0.9914449}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.18223552, w: 0.9832549}
+    translation: {x: -0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.18223552, w: 0.9832549}
+    translation: {x: 0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.054514505, z: 0, w: 0.998513}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0.07628399, w: 0.99708617}
+    translation: {x: -0.020520195, y: -0.038213663, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0.07628399, w: 0.99708617}
+    translation: {x: 0.020520195, y: -0.038213663, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: -0, y: -0, z: -0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
+    translation: {x: 0, y: 0, z: 0, w: 0}

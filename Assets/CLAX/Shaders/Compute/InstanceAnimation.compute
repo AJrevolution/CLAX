@@ -1,0 +1,36 @@
+#pragma kernel UpdateAnimation
+
+#include "../AnimationState.hlsl"
+
+RWStructuredBuffer<AnimationState> _AnimationStates;
+uint _LogicalCount;
+uint _IdleStart;
+uint _PulseStart;
+uint _IdleFrames;
+uint _PulseFrames;
+uint _PartCount;
+uint _IdleAdvance;
+uint _AgeAdvance;
+uint _HasPulse;
+uint _PulseGroup;
+uint _EventAge;
+
+[numthreads(64, 1, 1)]
+void UpdateAnimation(uint3 threadId : SV_DispatchThreadID)
+{
+    uint id = threadId.x;
+    if (id >= _LogicalCount)
+        return;
+
+    AnimationState state = _AnimationStates[id];
+    state.idleFrame = (state.idleFrame + _IdleAdvance) % _IdleFrames;
+
+    bool triggered = _HasPulse != 0u && (id & 1u) == _PulseGroup;
+    uint age = triggered ? _EventAge : state.clipFrame + _AgeAdvance;
+    bool reacting = triggered || (state.clipId == 1u && age < _PulseFrames);
+
+    state.clipId = reacting ? 1u : 0u;
+    state.clipFrame = reacting ? age : state.idleFrame;
+    state.poseBase = (reacting ? _PulseStart : _IdleStart) + state.clipFrame * _PartCount;
+    _AnimationStates[id] = state;
+}

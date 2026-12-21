@@ -2,6 +2,7 @@
 #define CLAX_RIGID_ANIMATION_VERTEX_INCLUDED
 
 #include "InstanceVertex.hlsl"
+#include "AnimationState.hlsl"
 
 struct RigidPartPose
 {
@@ -10,9 +11,7 @@ struct RigidPartPose
 };
 
 StructuredBuffer<RigidPartPose> _RigidPartPoses;
-int _RigidPartCount;
-int _RigidFrameCount;
-int _RigidBaseTick;
+StructuredBuffer<AnimationState> _AnimationStates;
 
 struct RigidAttributes
 {
@@ -24,10 +23,9 @@ struct RigidAttributes
 
 Varyings BuildRigidVertex(RigidAttributes input, uint logicalId)
 {
-    uint frameCount = (uint) _RigidFrameCount;
-    uint frame = ((uint) _RigidBaseTick + logicalId % frameCount) % frameCount;
+    AnimationState state = _AnimationStates[logicalId];
     uint part = (uint) input.ids.x;
-    RigidPartPose pose = _RigidPartPoses[frame * (uint) _RigidPartCount + part];
+    RigidPartPose pose = _RigidPartPoses[state.poseBase + part];
     InstanceData instance = _Instances[logicalId];
 
     Attributes rootInput;

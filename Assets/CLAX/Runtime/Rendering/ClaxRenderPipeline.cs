@@ -23,7 +23,8 @@ namespace CLAX.Rendering
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
             bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
             bool enableInstanceCulling, ComputeShader instanceCullingShader,
-            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride)
+            bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
+            RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses)
         {
             if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
@@ -33,7 +34,8 @@ namespace CLAX.Rendering
                     instanceMesh, instanceMaterial, instanceCount, useIndirectInstances,
                     enableInstanceMotion, instanceMotionShader,
                     enableInstanceCulling, instanceCullingShader,
-                    enableRigidAnimation, rigidAnimationClip, animationTickOverride);
+                    enableRigidAnimation, rigidAnimationClip, animationTickOverride,
+                    pulseClip, animationShader, enableScriptedPulses);
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -72,6 +74,7 @@ namespace CLAX.Rendering
 
         private void RenderCamera(ScriptableRenderContext context, Camera camera)
         {
+            bool executingInstances = false;
             BeginCameraRendering(context, camera);
             try
             {
@@ -90,10 +93,10 @@ namespace CLAX.Rendering
                 if (hasCullingParameters)
                     cullingResults = context.Cull(ref cullingParameters);
 
-                bool recordedMotion = false;
+                GpuInstanceRenderer.Submission submission = default;
                 bool recordedInstances = hasCullingParameters &&
                     camera.cameraType == CameraType.Game && _gpuInstances != null &&
-                    _gpuInstances.TryPrepareFrame(camera, _commands, out recordedMotion);
+                    _gpuInstances.TryPrepareFrame(camera, _commands, out submission);
 
                 context.SetupCameraProperties(camera);
                 _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
@@ -127,12 +130,14 @@ namespace CLAX.Rendering
                         _gpuInstances.RecordDraw(_commands);
                 }
 
+                executingInstances = recordedInstances;
                 context.ExecuteCommandBuffer(_commands);
                 _commands.Clear();
                 context.Submit();
+                executingInstances = false;
 
                 if (recordedInstances)
-                    _gpuInstances.ReportSubmitted(recordedMotion);
+                    _gpuInstances.ReportSubmitted(submission);
 
                 if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
@@ -143,6 +148,8 @@ namespace CLAX.Rendering
             }
             catch
             {
+                if (executingInstances)
+                    _gpuInstances.InvalidateSubmission();
                 _commands.Clear();
                 throw;
             }

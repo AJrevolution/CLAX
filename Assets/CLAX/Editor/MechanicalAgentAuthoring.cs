@@ -15,7 +15,10 @@ namespace CLAX.Editor
         internal const int SamplesPerSecond = 8;
         internal const int VertexCount = PartCount * 24;
         internal const int IndexCount = PartCount * 36;
+        internal const int PulseFrames = 8;
+        private const int TotalFrames = FrameCount + PulseFrames;
         private const float BoundsMargin = 0.005f;
+        private static readonly float[] Pulse = { 0f, .6f, 1f, 1f, 1f, .6f, .25f, 0f };
 
         private readonly struct Part
         {
@@ -57,7 +60,7 @@ namespace CLAX.Editor
             public readonly Vector3[] normals = new Vector3[VertexCount];
             public readonly Vector2[] ids = new Vector2[VertexCount];
             public readonly int[] indices = new int[IndexCount];
-            public readonly Pose[] poses = new Pose[FrameCount * PartCount];
+            public readonly Pose[] poses = new Pose[TotalFrames * PartCount];
             public readonly ushort[] vatPositions = new ushort[VertexCount * FrameCount * 4];
             public readonly ushort[] vatNormals = new ushort[VertexCount * FrameCount * 4];
             public Bounds bounds;
@@ -82,7 +85,8 @@ namespace CLAX.Editor
             bool create = mesh == null;
             if (create)
             {
-                Require(AssetDatabase.LoadMainAssetAtPath(MeshPath) == null,
+                Require(AssetDatabase.LoadMainAssetAtPath(MeshPath) == null &&
+                    !System.IO.File.Exists(MeshPath) && !System.IO.Directory.Exists(MeshPath),
                     $"Asset path occupied: {MeshPath}");
                 mesh = new Mesh();
             }
@@ -147,7 +151,7 @@ namespace CLAX.Editor
             Require(vertex == VertexCount && index == IndexCount, "Unexpected geometry count.");
             ValidateGeometry(data);
 
-            for (int frame = 0; frame < FrameCount; frame++)
+            for (int frame = 0; frame < TotalFrames; frame++)
             {
                 for (int part = 0; part < PartCount; part++)
                 {
@@ -163,11 +167,22 @@ namespace CLAX.Editor
                 }
             }
 
+            for (int part = 0; part < PartCount; part++)
+            {
+                Pose hold = data.poses[(FrameCount + 2) * PartCount + part];
+                for (int frame = 3; frame <= 4; frame++)
+                {
+                    Pose pose = data.poses[(FrameCount + frame) * PartCount + part];
+                    Require(pose.rotation.Equals(hold.rotation) && pose.translation.Equals(hold.translation),
+                        $"Pulse hold mismatch at frame {frame}, part {part}.");
+                }
+            }
+
             Bounds bounds = new Bounds(data.positions[0], Vector3.zero);
             for (int i = 0; i < VertexCount; i++)
                 bounds.Encapsulate(data.positions[i]);
 
-            for (int frame = 0; frame < FrameCount; frame++)
+            for (int frame = 0; frame < TotalFrames; frame++)
             {
                 for (int i = 0; i < VertexCount; i++)
                 {
@@ -184,10 +199,19 @@ namespace CLAX.Editor
                     data.maxRigidPositionError = Mathf.Max(data.maxRigidPositionError, rigidError);
                     data.minRigidNormalDot = Mathf.Min(data.minRigidNormalDot, rigidDot);
 
-                    if (frame == 0 || frame == FrameCount / 2)
+                    if (frame == 0 || frame == FrameCount / 2 ||
+                        frame == FrameCount || frame == TotalFrames - 1)
                         Require(Vector3.Distance(rigidP, data.positions[i]) <= 1e-4f &&
                             Vector3.Dot(rigidN, data.normals[i]) >= 0.9999f,
                             $"Rest sample mismatch: frame {frame}, vertex {i}.");
+
+                    if (frame >= FrameCount)
+                    {
+                        // Preserve the idle bounds across float rounding at shared extrema.
+                        if (bounds.SqrDistance(p) > 1e-12f)
+                            bounds.Encapsulate(p);
+                        continue;
+                    }
 
                     int offset = (frame * VertexCount + i) * 4;
                     WriteHalf(data.vatPositions, offset, p, 1f);
@@ -212,15 +236,22 @@ namespace CLAX.Editor
             bounds.Expand(2f * BoundsMargin);
             data.bounds = bounds;
 
-            for (int frame = 0; frame < FrameCount; frame++)
+            Bounds interior = bounds;
+            interior.Expand(-2f * (BoundsMargin - 1e-6f));
+            for (int i = 0; i < VertexCount; i++)
+                Require(interior.Contains(data.positions[i]), $"Rest margin failure at vertex {i}.");
+
+            for (int frame = 0; frame < TotalFrames; frame++)
             {
                 for (int i = 0; i < VertexCount; i++)
                 {
                     Pose pose = data.poses[frame * PartCount + (int)data.ids[i].x];
                     Vector3 p = RotatePacked(data.positions[i], pose.rotation) + XYZ(pose.translation);
-                    Vector3 vatP = ReadHalf(data.vatPositions, (frame * VertexCount + i) * 4);
-                    Require(bounds.Contains(p) && bounds.Contains(vatP),
-                        $"Animated bounds failure: frame {frame}, vertex {i}.");
+                    Require(pose.translation.w == 0f && interior.Contains(p),
+                        $"Animated margin or padding failure: frame {frame}, vertex {i}.");
+                    if (frame < FrameCount)
+                        Require(bounds.Contains(ReadHalf(data.vatPositions, (frame * VertexCount + i) * 4)),
+                            $"VAT bounds failure: frame {frame}, vertex {i}.");
                 }
             }
             return data;
@@ -255,14 +286,16 @@ namespace CLAX.Editor
 
         internal static void EvaluatePose(int frame, int part, out Quaternion q, out Vector3 t)
         {
-            Require(frame >= 0 && frame < FrameCount && part >= 0 && part < PartCount,
+            Require(frame >= 0 && frame < TotalFrames && part >= 0 && part < PartCount,
                 "Invalid clip sample.");
-            float s = Mathf.Sin(2f * Mathf.PI * frame / FrameCount);
+            bool pulse = frame >= FrameCount;
+            float head = pulse ? Pulse[frame - FrameCount] : Mathf.Sin(2f * Mathf.PI * frame / FrameCount);
+            float arm = pulse ? -head : head;
             switch (part)
             {
-                case 1: q = Quaternion.AngleAxis(25f * s, Vector3.up); break;
-                case 2: q = Quaternion.AngleAxis(35f * s, Vector3.forward); break;
-                case 3: q = Quaternion.AngleAxis(-35f * s, Vector3.forward); break;
+                case 1: q = Quaternion.AngleAxis(25f * head, Vector3.up); break;
+                case 2: q = Quaternion.AngleAxis(35f * arm, Vector3.forward); break;
+                case 3: q = Quaternion.AngleAxis(-35f * arm, Vector3.forward); break;
                 default: q = Quaternion.identity; break;
             }
             q = q.normalized;

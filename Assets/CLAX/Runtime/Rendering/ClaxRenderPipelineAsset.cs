@@ -23,7 +23,10 @@ namespace CLAX.Rendering
         [Header("Rigid Animation")]
         [SerializeField] private bool _enableRigidAnimation;
         [SerializeField] private RigidAnimationClip _rigidAnimationClip;
-        [SerializeField, Range(-1, 15)] private int _animationTickOverride = -1;
+        [SerializeField] private RigidAnimationClip _pulseClip;
+        [SerializeField] private ComputeShader _animationShader;
+        [SerializeField] private bool _enableScriptedPulses = true;
+        [SerializeField, Range(-1, 127)] private int _animationTickOverride = -1;
 
         protected override RenderPipeline CreatePipeline()
         {
@@ -31,7 +34,8 @@ namespace CLAX.Rendering
                 _enableGpuInstances, _instanceMesh, _instanceMaterial, _instanceCount,
                 _useIndirectInstances, _enableInstanceMotion, _instanceMotionShader,
                 _enableInstanceCulling, _instanceCullingShader,
-                _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride);
+                _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride,
+                _pulseClip, _animationShader, _enableScriptedPulses);
         }
     }
 }
