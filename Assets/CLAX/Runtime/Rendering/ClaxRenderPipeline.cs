@@ -19,6 +19,16 @@ namespace CLAX.Rendering
 
         private readonly GpuInstanceRenderer _gpuInstances;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal static long LastGeneration { get; private set; }
+        internal long Generation { get; } = ++LastGeneration;
+        internal ClaxRenderPipelineAsset Source { get; private set; }
+        private string _renderFailure;
+        internal string BenchmarkFailure => _renderFailure ?? _gpuInstances?.BenchmarkFailure;
+
+        internal void BindSource(ClaxRenderPipelineAsset asset) => Source = asset;
+#endif
+
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,
             bool enableGpuInstances, Mesh instanceMesh, Material instanceMaterial, int instanceCount,
             bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
@@ -137,7 +147,13 @@ namespace CLAX.Rendering
                 executingInstances = false;
 
                 if (recordedInstances)
+                {
                     _gpuInstances.ReportSubmitted(submission);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    BenchmarkProbe.Active?.SubmittedDraw(this, camera, _gpuInstances,
+                        submission.animation.tick);
+#endif
+                }
 
                 if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
@@ -146,8 +162,16 @@ namespace CLAX.Rendering
                     Debug.Log("[CLAX][SRP] ClaxRenderPipeline active; first Game camera clear and opaque renderer list submitted.");
                 }
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            catch (System.Exception error)
+#else
             catch
+#endif
             {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (camera.cameraType == CameraType.Game)
+                    _renderFailure ??= _gpuInstances?.BenchmarkFailure ?? error.Message;
+#endif
                 if (executingInstances)
                     _gpuInstances.InvalidateSubmission();
                 _commands.Clear();

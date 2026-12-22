@@ -42,8 +42,20 @@ namespace CLAX.Rendering
             _toggleAction = null;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal System.Func<InputAction.CallbackContext, bool> ConsumeToggle;
+        internal bool IsOverview => _activePreset == Preset.Overview;
+
+        internal void SelectOverview(bool overview) =>
+            ApplyPreset(overview ? Preset.Overview : Preset.Reference);
+#endif
+
         private void OnToggle(InputAction.CallbackContext context)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (ConsumeToggle?.Invoke(context) == true)
+                return;
+#endif
             ApplyPreset(_activePreset == Preset.Reference ? Preset.Overview : Preset.Reference);
         }
 

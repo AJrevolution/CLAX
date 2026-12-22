@@ -112,6 +112,22 @@ namespace CLAX.Rendering
             ? RigidAnimationPlayback.CulledPassName : CulledPassName;
         private string DrawPassName => _enableCulling ? SelectedCulledPass : SelectedFixedPass;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal string BenchmarkFailure { get; private set; }
+        internal string BenchmarkPass => DrawPassName;
+        internal bool BenchmarkIndirect => _useIndirect;
+        internal int BenchmarkFixedCount => (int)_uploadedArgs.instanceCount;
+        internal BenchmarkSettings BenchmarkSettings => new BenchmarkSettings
+        {
+            Count = _count,
+            Motion = _enableMotion,
+            Culling = _enableCulling,
+            Rigid = _enableRigidAnimation,
+            Pulses = _enableScriptedPulses,
+            Tick = _animationTickOverride
+        };
+#endif
+
 #if UNITY_EDITOR
         private void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
         {
@@ -515,6 +531,9 @@ namespace CLAX.Rendering
 
         private bool Disable(string reason)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            BenchmarkFailure ??= reason;
+#endif
             _unavailable = true;
             ReleaseResources();
             Debug.LogWarning($"{Prefix} SKIPPED; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +

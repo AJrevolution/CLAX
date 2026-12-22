@@ -28,7 +28,78 @@ namespace CLAX.Rendering
         [SerializeField] private bool _enableScriptedPulses = true;
         [SerializeField, Range(-1, 127)] private int _animationTickOverride = -1;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal bool BenchmarkCompatible =>
+            !_enableNativeSubpassProof && _enableGpuInstances && _useIndirectInstances;
+
+        internal BenchmarkSettings Snapshot => new BenchmarkSettings
+        {
+            Count = _instanceCount,
+            Motion = _enableInstanceMotion,
+            Culling = _enableInstanceCulling,
+            Rigid = _enableRigidAnimation,
+            Pulses = _enableScriptedPulses,
+            Tick = _animationTickOverride
+        };
+
+        internal void ValidateBenchmark(BenchmarkSettings value)
+        {
+            if (!BenchmarkCompatible)
+                throw new System.InvalidOperationException("Enable GPU instances and indirect. Disable native proof.");
+            if (System.Array.IndexOf(BenchmarkSettings.Counts, value.Count) < 0 ||
+                value.Tick < -1 || value.Tick > 127)
+                throw new System.ArgumentException("Unsupported count or tick.");
+            if (_instanceMesh == null || _instanceMesh.name != "MechanicalAgent" ||
+                _instanceMaterial == null || !_instanceMaterial.enableInstancing ||
+                _instanceMaterial.shader == null || _instanceMaterial.shader.name != "CLAX/GpuInstances")
+                throw new System.InvalidOperationException("Check MechanicalAgent and its instanced material.");
+            if ((value.Motion && _instanceMotionShader == null) ||
+                (value.Culling && _instanceCullingShader == null))
+                throw new System.InvalidOperationException("Missing motion or culling shader.");
+            if (!value.Rigid)
+                return;
+            if (_animationShader == null || _rigidAnimationClip == null || _pulseClip == null)
+                throw new System.InvalidOperationException("Rigid playback requires both clips and animation compute.");
+            _rigidAnimationClip.Validate(_instanceMesh, RigidAnimationClip.Role.Idle);
+            _pulseClip.Validate(_instanceMesh, RigidAnimationClip.Role.Pulse);
+        }
+
+        internal ClaxRenderPipelineAsset CloneForBenchmark(BenchmarkSettings value)
+        {
+            ValidateBenchmark(value);
+            var clone = Instantiate(this);
+            clone.hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild;
+            clone.name = "CLAX Benchmark";
+            clone._instanceCount = value.Count;
+            clone._enableInstanceMotion = value.Motion;
+            clone._enableInstanceCulling = value.Culling;
+            clone._enableRigidAnimation = value.Rigid;
+            clone._enableScriptedPulses = value.Rigid && value.Pulses;
+            clone._animationTickOverride = value.Rigid ? value.Tick : -1;
+            return clone;
+        }
+#endif
+
         protected override RenderPipeline CreatePipeline()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            try
+            {
+                var pipeline = BuildPipeline();
+                pipeline.BindSource(this);
+                return pipeline;
+            }
+            catch (System.Exception error)
+            {
+                BenchmarkProbe.CreationFailed(this, error.Message);
+                throw;
+            }
+#else
+            return BuildPipeline();
+#endif
+        }
+
+        private ClaxRenderPipeline BuildPipeline()
         {
             return new ClaxRenderPipeline(_enableNativeSubpassProof, _nativeSubpassMaterial,
                 _enableGpuInstances, _instanceMesh, _instanceMaterial, _instanceCount,
