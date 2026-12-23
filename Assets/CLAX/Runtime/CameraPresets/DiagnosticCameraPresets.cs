@@ -62,22 +62,15 @@ namespace CLAX.Rendering
         private void ApplyPreset(Preset preset)
         {
             _activePreset = preset;
+            bool overview = preset == Preset.Overview;
+            var eye = overview ? new Vector3(0f, 14f, -14f) : new Vector3(1.5f, 5f, -7.4f);
+            var target = overview ? new Vector3(0f, 0.5f, 0f) : new Vector3(0f, 0.65f, -1.45f);
+
             _camera.orthographic = false;
-            _camera.fieldOfView = 60f;
+            _camera.fieldOfView = overview ? 46f : 44f;
             _camera.nearClipPlane = 0.3f;
             _camera.farClipPlane = 100f;
-
-            if (preset == Preset.Reference)
-            {
-                transform.SetPositionAndRotation(new Vector3(0f, 1.5f, -7f), Quaternion.identity);
-            }
-            else
-            {
-                var position = new Vector3(7f, 4f, -4f);
-                var target = new Vector3(0f, 1.5f, 0f);
-                transform.SetPositionAndRotation(position,
-                    Quaternion.LookRotation(target - position, Vector3.up));
-            }
+            transform.SetPositionAndRotation(eye, Quaternion.LookRotation(target - eye, Vector3.up));
         }
     }
 }

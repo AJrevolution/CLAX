@@ -21,6 +21,17 @@ struct RigidAttributes
     uint instanceID : SV_InstanceID;
 };
 
+float3 RigidAlbedo(float3 primary, uint part)
+{
+    if (part == 1u)
+        return lerp(primary, float3(0.84, 0.94, 1.0), 0.65);
+    if (part == 2u || part == 3u)
+        return 0.73 * primary;
+    if (part == 4u)
+        return 0.19 * primary;
+    return primary;
+}
+
 Varyings BuildRigidVertex(RigidAttributes input, uint logicalId)
 {
     AnimationState state = _AnimationStates[logicalId];
@@ -36,7 +47,7 @@ Varyings BuildRigidVertex(RigidAttributes input, uint logicalId)
     float3 normalOS = RotateByQuaternion(input.normalOS, pose.rotation);
     float3 normalWS = normalize(RotateByQuaternion(normalOS, instance.rotation));
     float shade = 0.25 + 0.75 * saturate(dot(normalWS, normalize(float3(0.4, 0.8, -0.5))));
-    output.color.rgb *= shade;
+    output.color = float4(RigidAlbedo(instance.color.rgb, part) * shade, 1.0);
     return output;
 }
 

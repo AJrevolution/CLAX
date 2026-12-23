@@ -481,48 +481,68 @@ namespace CLAX.Rendering
             }
         }
 
+        private static int ArenaSide(int count) =>
+            count == 0 ? 0 : count <= 32 ? 4 : count <= 128 ? 8 : 32;
+
+        private static Vector4 Facing(float yaw)
+        {
+            Quaternion q = Quaternion.AngleAxis(yaw, Vector3.up).normalized;
+            return new Vector4(q.x, q.y, q.z, q.w);
+        }
+
+        private static Vector4 PrimaryTint(bool left, int variant)
+        {
+            if (left)
+            {
+                switch (variant)
+                {
+                    case 0: return new Vector4(0.015f, 0.56f, 0.90f, 1f);
+                    case 1: return new Vector4(0.015f, 0.84f, 0.72f, 1f);
+                    default: return new Vector4(0.065f, 0.70f, 1.00f, 1f);
+                }
+            }
+
+            switch (variant)
+            {
+                case 0: return new Vector4(1.00f, 0.22f, 0.035f, 1f);
+                case 1: return new Vector4(1.00f, 0.40f, 0.035f, 1f);
+                default: return new Vector4(0.94f, 0.115f, 0.034f, 1f);
+            }
+        }
+
         private static InstanceData[] CreateInitialData(int count)
         {
+            if (count == 0)
+                return Array.Empty<InstanceData>();
+
             var data = new InstanceData[count];
+            int side = ArenaSide(count);
+            int half = side / 2;
+            float pitch = 8f / side;
+            float scale = 0.60f * pitch;
+            Vector4 leftFacing = Facing(-38f);
+            Vector4 rightFacing = Facing(38f);
 
-            // Preserve the same rectangular footprint for the stress count.
-            // Small counts occupy the beginning of the default 8 x 4 grid.
-            bool dense = count > 32;
-            int columns = dense ? 64 : 8;
-            int rows = dense ? Mathf.Max(2, (count + columns - 1) / columns) : 4;
-            float stepX = 4.2f / (columns - 1);
-            float stepY = 1.8f / (rows - 1);
-            float scaleA = dense ? 0.022f : 0.36f;
-            float scaleB = dense ? 0.032f : 0.46f;
-
-            Quaternion rotationA = Quaternion.Euler(18f, 25f, 12f).normalized;
-            Quaternion rotationB = Quaternion.Euler(-22f, 40f, -15f).normalized;
-
-            for (int i = 0; i < count; i++)
+            for (int id = 0; id < count; id++)
             {
-                int column = i % columns;
-                int row = i / columns;
-                bool alternate = ((column + row) & 1) != 0;
-                Quaternion q = alternate ? rotationB : rotationA;
+                bool left = (id & 1) == 0;
+                int pair = id >> 1;
+                int u = pair % half;
+                int v = (pair / half) % half;
+                int layer = pair / (half * half);
 
-                // These are already linear RGBA values, not Inspector sRGB colours.
-                Vector4 color = alternate
-                    ? new Vector4(0.38f, 0.10f, 0.90f, 1f)
-                    : new Vector4(0.95f, 0.22f, 0.03f, 1f);
-                if (i == 0)
-                    color = new Vector4(0.03f, 0.85f, 0.95f, 1f);
-                else if (i == count - 1)
-                    color = new Vector4(1f, 0.85f, 0.04f, 1f);
+                // Fill one corner of every 2x2 cell before taking the opposite corner.
+                int column = 2 * u + ((v ^ layer) & 1);
+                int row = 2 * v + ((u ^ layer ^ (layer >> 1)) & 1);
+                int variant = (u + 2 * v + layer) % 3;
+                float x = 1f + (column + 0.5f) * pitch;
+                float z = -4f + (row + 0.5f) * pitch;
 
-                data[i] = new InstanceData
+                data[id] = new InstanceData
                 {
-                    positionScale = new Vector4(
-                        -2.1f + column * stepX,
-                        2.9f + row * stepY,
-                        2.4f,
-                        alternate ? scaleB : scaleA),
-                    rotation = new Vector4(q.x, q.y, q.z, q.w),
-                    color = color
+                    positionScale = new Vector4(left ? -x : x, 0.58f * scale, z, scale),
+                    rotation = left ? leftFacing : rightFacing,
+                    color = PrimaryTint(left, variant)
                 };
             }
 
@@ -577,6 +597,7 @@ namespace CLAX.Rendering
                 return;
 
             _reportedSubmission = true;
+            int side = ArenaSide(_count);
             string countInfo = _enableCulling
                 ? "VisibleCount=GPU"
                 : $"Count={(_useIndirect ? _uploadedArgs.instanceCount : (uint)_count)}";
@@ -605,6 +626,7 @@ namespace CLAX.Rendering
 
             Debug.Log($"{Prefix} Submitted; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
+                $"Arena=1; Tier={side}x{side}; " +
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
                 $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}" +
                 (_animation != null ? _animation.SubmissionInfo(submission.animation) : "; Animation=Off"));
