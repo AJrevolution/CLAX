@@ -17,6 +17,7 @@ namespace CLAX.Editor
         private readonly List<Vector3> _positions = new List<Vector3>();
         private readonly List<Color> _colors = new List<Color>();
         private readonly List<int> _indices = new List<int>();
+        private Vector3[] _normals;
         private readonly Color _deck = Linear(0x263247);
         private int _side;
 
@@ -47,6 +48,7 @@ namespace CLAX.Editor
 
             mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt16;
             mesh.SetVertices(baker._positions);
+            mesh.SetNormals(baker._normals);
             mesh.SetColors(baker._colors);
             mesh.subMeshCount = 1;
             mesh.SetTriangles(baker._indices, 0, true);
@@ -236,6 +238,10 @@ namespace CLAX.Editor
             if (_positions.Count != _colors.Count || _positions.Count >= ushort.MaxValue)
                 throw new InvalidOperationException("Invalid deck streams.");
 
+            if (_positions.Count != 1322 || _indices.Count != 1884)
+                throw new InvalidOperationException("Unexpected deck topology.");
+
+            _normals = new Vector3[_positions.Count];
             double area = 0;
             var center = new Vector3(0f, Floor * 0.5f, 0f);
             for (int i = 0; i < _indices.Count; i += 3)
@@ -248,7 +254,21 @@ namespace CLAX.Editor
                     throw new InvalidOperationException($"Invalid deck triangle {i / 3}.");
                 if (normal.y > 0f)
                     area += normal.y * 0.5;
+
+                Vector3 face = normal.normalized;
+                for (int j = 0; j < 3; j++)
+                {
+                    int index = _indices[i + j];
+                    Vector3 previous = _normals[index];
+                    if (previous.sqrMagnitude > 0f && !(Vector3.Dot(previous, face) > 0.99999f))
+                        throw new InvalidOperationException($"Shared hard edge at vertex {index}.");
+                    _normals[index] = face;
+                }
             }
+
+            for (int i = 0; i < _normals.Length; i++)
+                if (!(Mathf.Abs(_normals[i].sqrMagnitude - 1f) < 0.00001f))
+                    throw new InvalidOperationException($"Invalid deck normal at vertex {i}.");
 
             if (Math.Abs(area - 208.0) > 0.001)
                 throw new InvalidOperationException($"Unexpected deck area {area}.");

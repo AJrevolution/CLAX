@@ -28,11 +28,15 @@ float3 RotateByQuaternion(float3 p, float4 q)
     return p + q.w * t + cross(q.xyz, t);
 }
 
+float3 InstancePositionWS(float3 positionOS, InstanceData instance)
+{
+    return RotateByQuaternion(positionOS * instance.positionScale.w, instance.rotation)
+        + instance.positionScale.xyz;
+}
+
 Varyings BuildInstanceVertex(Attributes input, InstanceData instance)
 {
-    float3 scaled = input.positionOS * instance.positionScale.w;
-    float3 positionWS = RotateByQuaternion(scaled, instance.rotation)
-                        + instance.positionScale.xyz;
+    float3 positionWS = InstancePositionWS(input.positionOS, instance);
 
     Varyings output;
     output.positionCS = mul(UNITY_MATRIX_VP, float4(positionWS, 1.0));

@@ -66,17 +66,12 @@ Shader "CLAX/GpuInstances"
 
             HLSLPROGRAM
             #pragma target 4.5
-            #pragma vertex Vert
+            #pragma vertex RigidVert
             #pragma fragment Frag
             #pragma multi_compile_instancing
             #pragma instancing_options procedural:Setup
 
             #include "RigidAnimationVertex.hlsl"
-
-            Varyings Vert(RigidAttributes input)
-            {
-                return BuildRigidVertex(input, input.instanceID);
-            }
             ENDHLSL
         }
 
@@ -87,20 +82,48 @@ Shader "CLAX/GpuInstances"
 
             HLSLPROGRAM
             #pragma target 4.5
-            #pragma vertex Vert
+            #pragma vertex RigidVert
             #pragma fragment Frag
             #pragma multi_compile_instancing
             #pragma instancing_options procedural:Setup
 
+            #define CLAX_COMPACTED 1
             #include "RigidAnimationVertex.hlsl"
+            ENDHLSL
+        }
 
-            StructuredBuffer<uint> _VisibleIndices;
+        Pass
+        {
+            Name "GpuInstancesRigidGBuffer"
+            Tags { "LightMode" = "ClaxGpuInstancesRigidGBuffer" }
 
-            Varyings Vert(RigidAttributes input)
-            {
-                uint logicalId = _VisibleIndices[input.instanceID];
-                return BuildRigidVertex(input, logicalId);
-            }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex RigidVert
+            #pragma fragment RigidStoredFrag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+
+            #define CLAX_STORED 1
+            #include "RigidAnimationVertex.hlsl"
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GpuInstancesRigidCulledGBuffer"
+            Tags { "LightMode" = "ClaxGpuInstancesRigidCulledGBuffer" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex RigidVert
+            #pragma fragment RigidStoredFrag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:Setup
+
+            #define CLAX_COMPACTED 1
+            #define CLAX_STORED 1
+            #include "RigidAnimationVertex.hlsl"
             ENDHLSL
         }
     }

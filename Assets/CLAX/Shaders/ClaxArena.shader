@@ -52,6 +52,42 @@ Shader "CLAX/Arena"
             }
             ENDHLSL
         }
+
+        Pass
+        {
+            Name "ArenaGBuffer"
+            Tags { "LightMode" = "ClaxGBuffer" }
+            Cull Back
+            ZWrite On
+            ZTest LEqual
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex StoredDeckVert
+            #pragma fragment StoredDeckFrag
+            #include "UnityCG.cginc"
+            #include "ClaxGBuffer.hlsl"
+
+            struct DeckInput
+            {
+                float3 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float4 color : COLOR;
+            };
+
+            StoredVertex StoredDeckVert(DeckInput input)
+            {
+                float3 world = mul(unity_ObjectToWorld, float4(input.positionOS, 1.0)).xyz;
+                return ProjectStored(world, UnityObjectToWorldNormal(input.normalOS), input.color.rgb);
+            }
+
+            StoredTargets StoredDeckFrag(StoredVertex input)
+            {
+                return PackStored(input, 128.0 / 255.0, 0.80);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }

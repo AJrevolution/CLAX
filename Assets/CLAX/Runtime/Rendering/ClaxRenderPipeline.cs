@@ -15,6 +15,10 @@ namespace CLAX.Rendering
 
         private bool _hasReportedGameRender;
 
+        private static readonly ShaderTagId StoredPass = new ShaderTagId("ClaxGBuffer");
+        private readonly StoredGBuffer _stored;
+        private readonly bool _diagnosticRequested;
+        private bool _reportedCullingFailure;
         private readonly NativeSubpassProof _nativeSubpassProof;
 
         private readonly GpuInstanceRenderer _gpuInstances;
@@ -34,10 +38,17 @@ namespace CLAX.Rendering
             bool useIndirectInstances, bool enableInstanceMotion, ComputeShader instanceMotionShader,
             bool enableInstanceCulling, ComputeShader instanceCullingShader,
             bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
-            RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses)
+            RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses,
+            StoredGBufferView storedView, Material debugMaterial)
         {
-            if (enableNativeSubpassProof)
+            bool stored = storedView != StoredGBufferView.Off;
+            _diagnosticRequested = stored || enableNativeSubpassProof;
+            if (stored && enableNativeSubpassProof)
+                Debug.LogWarning("[CLAX][Stored] SKIPPED; Select either native or stored. Using forward path.");
+            else if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
+            else if (stored)
+                _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount);
 
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(
@@ -103,20 +114,38 @@ namespace CLAX.Rendering
                 if (hasCullingParameters)
                     cullingResults = context.Cull(ref cullingParameters);
 
+                bool game = camera.cameraType == CameraType.Game;
+                if (game && _stored != null && !hasCullingParameters && !_reportedCullingFailure)
+                {
+                    _reportedCullingFailure = true;
+                    Debug.LogWarning("[CLAX][Stored] SKIPPED; No culling parameters. Clearing the camera only.");
+                }
+                bool stored = game && _stored != null && hasCullingParameters &&
+                    _stored.TryPrepare(camera, _gpuInstances);
+
                 GpuInstanceRenderer.Submission submission = default;
-                bool recordedInstances = hasCullingParameters &&
-                    camera.cameraType == CameraType.Game && _gpuInstances != null &&
+                bool prepare = hasCullingParameters && game && _gpuInstances != null;
+                executingInstances = stored && prepare;
+                bool recordedInstances = prepare &&
                     _gpuInstances.TryPrepareFrame(camera, _commands, out submission);
+                if (stored && prepare && !recordedInstances)
+                    stored = _stored.Reject("Agent preparation failed. Check the instance diagnostic.");
 
                 context.SetupCameraProperties(camera);
-                _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
-                _commands.SetViewport(camera.pixelRect);
-
-                Color clearColor = camera.backgroundColor;
-                if (QualitySettings.activeColorSpace == ColorSpace.Linear)
-                    clearColor = clearColor.linear;
-                clearColor.a = 1f;
-                _commands.ClearRenderTarget(true, true, clearColor);
+                if (stored)
+                {
+                    _stored.BeginGeometry(_commands, camera);
+                }
+                else
+                {
+                    _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                    _commands.SetViewport(camera.pixelRect);
+                    Color clearColor = camera.backgroundColor;
+                    if (QualitySettings.activeColorSpace == ColorSpace.Linear)
+                        clearColor = clearColor.linear;
+                    clearColor.a = 1f;
+                    _commands.ClearRenderTarget(true, true, clearColor);
+                }
 
                 if (hasCullingParameters)
                 {
@@ -124,7 +153,7 @@ namespace CLAX.Rendering
                     {
                         criteria = SortingCriteria.CommonOpaque
                     };
-                    var drawingSettings = new DrawingSettings(OpaquePass, sortingSettings)
+                    var drawingSettings = new DrawingSettings(stored ? StoredPass : OpaquePass, sortingSettings)
                     {
                         enableDynamicBatching = false,
                         enableInstancing = false
@@ -137,7 +166,9 @@ namespace CLAX.Rendering
                     _commands.DrawRendererList(opaqueList);
 
                     if (recordedInstances)
-                        _gpuInstances.RecordDraw(_commands);
+                        _gpuInstances.RecordDraw(_commands, stored, ref submission);
+                    if (stored)
+                        _stored.Present(_commands, camera);
                 }
 
                 executingInstances = recordedInstances;
@@ -150,12 +181,15 @@ namespace CLAX.Rendering
                 {
                     _gpuInstances.ReportSubmitted(submission);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                    BenchmarkProbe.Active?.SubmittedDraw(this, camera, _gpuInstances,
-                        submission.animation.tick);
+                    if (!_diagnosticRequested)
+                        BenchmarkProbe.Active?.SubmittedDraw(this, camera, _gpuInstances,
+                            submission.animation.tick);
 #endif
                 }
 
-                if (!_hasReportedGameRender && hasCullingParameters &&
+                if (stored)
+                    _stored.ReportSubmitted(recordedInstances ? submission.passName : "None");
+                else if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
                 {
                     _hasReportedGameRender = true;
@@ -188,6 +222,7 @@ namespace CLAX.Rendering
             if (disposing)
             {
                 _commands.Release();
+                _stored?.Dispose();
                 _nativeSubpassProof?.Dispose();
                 _gpuInstances?.Dispose();
             }

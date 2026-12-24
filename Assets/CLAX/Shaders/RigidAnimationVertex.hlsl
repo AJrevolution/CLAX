@@ -32,23 +32,60 @@ float3 RigidAlbedo(float3 primary, uint part)
     return primary;
 }
 
-Varyings BuildRigidVertex(RigidAttributes input, uint logicalId)
+#if defined(CLAX_COMPACTED)
+StructuredBuffer<uint> _VisibleIndices;
+#endif
+
+struct RigidSurface
 {
+    float3 positionWS;
+    float3 normalWS;
+    float3 albedo;
+};
+
+RigidSurface EvaluateRigid(RigidAttributes input)
+{
+    uint logicalId = input.instanceID;
+#if defined(CLAX_COMPACTED)
+    logicalId = _VisibleIndices[logicalId];
+#endif
     AnimationState state = _AnimationStates[logicalId];
     uint part = (uint) input.ids.x;
     RigidPartPose pose = _RigidPartPoses[state.poseBase + part];
     InstanceData instance = _Instances[logicalId];
-
-    Attributes rootInput;
-    rootInput.positionOS = RotateByQuaternion(input.positionOS, pose.rotation) + pose.translation.xyz;
-    rootInput.instanceID = logicalId;
-
-    Varyings output = BuildInstanceVertex(rootInput, instance);
+    float3 positionOS = RotateByQuaternion(input.positionOS, pose.rotation) + pose.translation.xyz;
     float3 normalOS = RotateByQuaternion(input.normalOS, pose.rotation);
-    float3 normalWS = normalize(RotateByQuaternion(normalOS, instance.rotation));
-    float shade = 0.25 + 0.75 * saturate(dot(normalWS, normalize(float3(0.4, 0.8, -0.5))));
-    output.color = float4(RigidAlbedo(instance.color.rgb, part) * shade, 1.0);
+
+    RigidSurface surface;
+    surface.positionWS = InstancePositionWS(positionOS, instance);
+    surface.normalWS = normalize(RotateByQuaternion(normalOS, instance.rotation));
+    surface.albedo = RigidAlbedo(instance.color.rgb, part);
+    return surface;
+}
+
+#if defined(CLAX_STORED)
+#include "ClaxGBuffer.hlsl"
+
+StoredVertex RigidVert(RigidAttributes input)
+{
+    RigidSurface s = EvaluateRigid(input);
+    return ProjectStored(s.positionWS, s.normalWS, s.albedo);
+}
+
+StoredTargets RigidStoredFrag(StoredVertex input)
+{
+    return PackStored(input, 1.0, 0.40);
+}
+#else
+Varyings RigidVert(RigidAttributes input)
+{
+    RigidSurface s = EvaluateRigid(input);
+    float shade = 0.25 + 0.75 * saturate(dot(s.normalWS, normalize(float3(0.4, 0.8, -0.5))));
+    Varyings output;
+    output.positionCS = mul(UNITY_MATRIX_VP, float4(s.positionWS, 1.0));
+    output.color = float4(s.albedo * shade, 1.0);
     return output;
 }
+#endif
 
 #endif

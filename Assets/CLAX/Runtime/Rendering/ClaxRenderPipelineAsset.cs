@@ -8,6 +8,8 @@ namespace CLAX.Rendering
     {
         [SerializeField] private bool _enableNativeSubpassProof;
         [SerializeField] private Material _nativeSubpassMaterial;
+        [SerializeField] private StoredGBufferView _storedView = StoredGBufferView.Off;
+        [SerializeField] private Material _gbufferDebugMaterial;
 
         [Header("GPU Instances")]
         [SerializeField] private bool _enableGpuInstances;
@@ -29,8 +31,9 @@ namespace CLAX.Rendering
         [SerializeField, Range(-1, 127)] private int _animationTickOverride = -1;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal bool StoredRequested => _storedView != StoredGBufferView.Off;
         internal bool BenchmarkCompatible =>
-            !_enableNativeSubpassProof && _enableGpuInstances && _useIndirectInstances;
+            !_enableNativeSubpassProof && !StoredRequested && _enableGpuInstances && _useIndirectInstances;
 
         internal BenchmarkSettings Snapshot => new BenchmarkSettings
         {
@@ -45,7 +48,7 @@ namespace CLAX.Rendering
         internal void ValidateBenchmark(BenchmarkSettings value)
         {
             if (!BenchmarkCompatible)
-                throw new System.InvalidOperationException("Enable GPU instances and indirect. Disable native proof.");
+                throw new System.InvalidOperationException("Enable indirect GPU instances and disable both diagnostics.");
             if (System.Array.IndexOf(BenchmarkSettings.Counts, value.Count) < 0 ||
                 value.Tick < -1 || value.Tick > 127)
                 throw new System.ArgumentException("Unsupported count or tick.");
@@ -106,7 +109,8 @@ namespace CLAX.Rendering
                 _useIndirectInstances, _enableInstanceMotion, _instanceMotionShader,
                 _enableInstanceCulling, _instanceCullingShader,
                 _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride,
-                _pulseClip, _animationShader, _enableScriptedPulses);
+                _pulseClip, _animationShader, _enableScriptedPulses,
+                _storedView, _gbufferDebugMaterial);
         }
     }
 }

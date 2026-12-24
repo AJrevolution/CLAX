@@ -62,7 +62,8 @@ namespace CLAX.Rendering
         private MaterialPropertyBlock _properties;
         private int _pass;
         private bool _unavailable;
-        private bool _reportedSubmission;
+        private int _storedPass = -1;
+        internal string SubmittedPass { get; private set; }
         private int _motionKernel;
         private int _motionGroups;
         private bool _hasSimulationEpoch;
@@ -114,7 +115,7 @@ namespace CLAX.Rendering
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal string BenchmarkFailure { get; private set; }
-        internal string BenchmarkPass => DrawPassName;
+        internal string BenchmarkPass => SubmittedPass;
         internal bool BenchmarkIndirect => _useIndirect;
         internal int BenchmarkFixedCount => (int)_uploadedArgs.instanceCount;
         internal BenchmarkSettings BenchmarkSettings => new BenchmarkSettings
@@ -137,7 +138,7 @@ namespace CLAX.Rendering
                 if (_enableRigidAnimation)
                 {
                     ReleaseResources();
-                    _reportedSubmission = false;
+                    SubmittedPass = null;
                 }
                 else
                     _hasSimulationEpoch = false;
@@ -145,8 +146,36 @@ namespace CLAX.Rendering
         }
 #endif
 
+        private string StoredPassName => _enableCulling
+            ? "GpuInstancesRigidCulledGBuffer" : "GpuInstancesRigidGBuffer";
+
+        internal bool TryResolveStoredPass(out string reason)
+        {
+            if (!_useIndirect || !_enableRigidAnimation)
+            {
+                reason = "Stored agents require rigid animation and indexed indirect.";
+                return false;
+            }
+            if (!_material || !_material.shader || !_material.shader.isSupported ||
+                _material.shader.name != "CLAX/GpuInstances" || !_material.enableInstancing)
+            {
+                reason = "Check the instanced CLAX/GpuInstances material.";
+                return false;
+            }
+
+            _storedPass = _material.FindPass(StoredPassName);
+            if (_storedPass < 0 || !_material.GetShaderPassEnabled("Clax" + StoredPassName))
+            {
+                reason = $"{StoredPassName} unavailable.";
+                return false;
+            }
+            reason = null;
+            return true;
+        }
+
         internal struct Submission
         {
+            internal string passName;
             internal bool recordedMotion;
             internal RigidAnimationPlayback.Step animation;
         }
@@ -253,12 +282,14 @@ namespace CLAX.Rendering
             commands.EndSample("CLAX Instance Culling");
         }
 
-        public void RecordDraw(CommandBuffer commands)
+        public void RecordDraw(CommandBuffer commands, bool stored, ref Submission submission)
         {
+            submission.passName = stored ? StoredPassName : DrawPassName;
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
-                    _mesh, Submesh, _material, _pass, _indirectArgs, ArgsOffset, _properties);
+                    _mesh, Submesh, _material, stored ? _storedPass : _pass,
+                    _indirectArgs, ArgsOffset, _properties);
             }
             else
             {
@@ -593,10 +624,10 @@ namespace CLAX.Rendering
                 }
             }
 
-            if (_reportedSubmission || !Application.isPlaying)
+            if (!Application.isPlaying || SubmittedPass == submission.passName)
                 return;
 
-            _reportedSubmission = true;
+            SubmittedPass = submission.passName;
             int side = ArenaSide(_count);
             string countInfo = _enableCulling
                 ? "VisibleCount=GPU"
@@ -628,7 +659,7 @@ namespace CLAX.Rendering
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
                 $"Arena=1; Tier={side}x{side}; " +
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
-                $"Pass={DrawPassName}{argsInfo}{motionInfo}{cullingInfo}" +
+                $"Pass={SubmittedPass}{argsInfo}{motionInfo}{cullingInfo}" +
                 (_animation != null ? _animation.SubmissionInfo(submission.animation) : "; Animation=Off"));
         }
 

@@ -119,6 +119,11 @@ namespace CLAX.Rendering
             }
 
             var source = GraphicsSettings.currentRenderPipeline as ClaxRenderPipelineAsset;
+            if (source != null && source.StoredRequested)
+            {
+                Debug.Log("[CLAX][Benchmark] Stored view selected. Set Stored View to Off for benchmarks.");
+                return;
+            }
             if (source == null || !source.BenchmarkCompatible || source.Snapshot.Count == 0)
             {
                 Debug.LogWarning("[CLAX][Benchmark] Require CLAX indirect instances, count > 0 and native proof off.");
