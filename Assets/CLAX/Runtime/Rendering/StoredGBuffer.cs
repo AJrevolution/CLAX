@@ -13,7 +13,8 @@ namespace CLAX.Rendering
         Albedo = 2,
         WorldNormal = 3,
         EyeDepth = 4,
-        SurfaceClass = 5
+        SurfaceClass = 5,
+        Lit = 6
     }
 
     internal sealed class StoredGBuffer : IDisposable
@@ -27,17 +28,39 @@ namespace CLAX.Rendering
         private static readonly int Display = Shader.PropertyToID("_ClaxDisplay");
         private static readonly int DepthRows = Shader.PropertyToID("_ClaxDepthRows");
         private static readonly int ClipToView = Shader.PropertyToID("_ClaxClipToView");
+        private static readonly int ViewToWorld = Shader.PropertyToID("_ClaxViewToWorld");
+        private static readonly int CameraWS = Shader.PropertyToID("_ClaxCameraWS");
+        private static readonly int SunDirection = Shader.PropertyToID("_ClaxSunDirection");
+        private static readonly int SunRGB = Shader.PropertyToID("_ClaxSunRGB");
+        private static readonly int PointPositionRadius = Shader.PropertyToID("_ClaxPointPositionRadius");
+        private static readonly int PointRGB = Shader.PropertyToID("_ClaxPointRGB");
+
+        private static class ArenaPoint
+        {
+            internal static readonly Vector4 PositionRadius = new Vector4(-1.25f, 3f, -4f, 5.5f);
+            internal static readonly Vector4 RGB = new Vector4(0.50f, 0.75f, 1f, 0f);
+        }
 
         private readonly StoredGBufferView _view;
         private readonly Material _debug;
         private readonly int _count;
         private Targets _targets;
-        private int _debugPass;
+        private int _consumerPass;
+        private bool _unsupportedProjection;
+        private bool _hasSun;
+        private bool? _submittedSun;
+        private Vector4 _sunDirection;
+        private Vector4 _sunRGB;
         private int _width;
         private int _height;
         private UnityEngine.SceneManagement.Scene _scene;
         private bool _failed;
         private bool _reported;
+
+        private bool IsLit => _view == StoredGBufferView.Lit;
+        private string ConsumerName => IsLit ? "LightStored" : "DisplayStored";
+        private string ConsumerTag => IsLit ? "ClaxStoredLighting" : "ClaxGBufferDebug";
+        private string ConsumerSample => IsLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
 
         internal StoredGBuffer(StoredGBufferView view, Material debug, int count)
         {
@@ -49,7 +72,75 @@ namespace CLAX.Rendering
 #endif
         }
 
-        internal bool TryPrepare(Camera camera, GpuInstanceRenderer agents)
+        internal bool TryPrepare(Camera camera, GpuInstanceRenderer agents, CullingResults culling)
+        {
+            if (IsLit && !SupportsProjection(camera))
+            {
+                if (!_unsupportedProjection)
+                    Debug.LogWarning($"{Prefix} SKIPPED; Lit requires a non-oblique perspective camera. Using forward path.");
+                _unsupportedProjection = true;
+                _reported = false;
+                return false;
+            }
+
+            _unsupportedProjection = false;
+            if (!TryPrepareTargets(camera, agents))
+                return false;
+
+            if (IsLit)
+                SetLighting(camera, culling, _targets.Properties);
+            return true;
+        }
+
+        private static bool SupportsProjection(Camera camera)
+        {
+            Matrix4x4 p = camera.projectionMatrix;
+            if (camera.orthographic || !(camera.nearClipPlane > 0f && camera.farClipPlane > camera.nearClipPlane))
+                return false;
+
+            for (int i = 0; i < 16; i++)
+                if (float.IsNaN(p[i]) || float.IsInfinity(p[i]))
+                    return false;
+
+            return p.m00 > 0f && p.m11 > 0f && p.m20 == 0f && p.m21 == 0f &&
+                p.m30 == 0f && p.m31 == 0f && p.m32 == -1f && p.m33 == 0f &&
+                Mathf.Abs(p.determinant) > 1e-8f;
+        }
+
+        private void SetLighting(Camera camera, CullingResults culling, MaterialPropertyBlock block)
+        {
+            _sunDirection = Vector4.zero;
+            _sunRGB = Vector4.zero;
+            _hasSun = false;
+            var lights = culling.visibleLights;
+            for (int i = 0; i < lights.Length; i++)
+            {
+                VisibleLight light = lights[i];
+                if (light.lightType != LightType.Directional)
+                    continue;
+
+                Vector3 forward = light.localToWorldMatrix.GetColumn(2);
+                float lengthSq = forward.sqrMagnitude;
+                if (lengthSq > 1e-8f && !float.IsInfinity(lengthSq))
+                {
+                    _sunDirection = -forward / Mathf.Sqrt(lengthSq);
+                    Color color = light.finalColor;
+                    _sunRGB = new Vector4(color.r, color.g, color.b, 0f);
+                    _hasSun = true;
+                }
+                break;
+            }
+
+            Matrix4x4 viewToWorld = camera.cameraToWorldMatrix;
+            block.SetMatrix(ViewToWorld, viewToWorld);
+            block.SetVector(CameraWS, viewToWorld.GetColumn(3));
+            block.SetVector(SunDirection, _sunDirection);
+            block.SetVector(SunRGB, _sunRGB);
+            block.SetVector(PointPositionRadius, ArenaPoint.PositionRadius);
+            block.SetVector(PointRGB, ArenaPoint.RGB);
+        }
+
+        private bool TryPrepareTargets(Camera camera, GpuInstanceRenderer agents)
         {
             int width = camera.pixelWidth;
             int height = camera.pixelHeight;
@@ -69,7 +160,7 @@ namespace CLAX.Rendering
             _failed = false;
             try
             {
-                if ((int)_view < 1 || (int)_view > 5)
+                if ((int)_view < 1 || (int)_view > (int)StoredGBufferView.Lit)
                     return Reject("Invalid stored view.");
                 if (SystemInfo.supportedRenderTargetCount < 2 || !Supports(ColorFormat))
                     return Reject("Two renderable, sampleable RGBA8 UNorm targets required.");
@@ -83,9 +174,9 @@ namespace CLAX.Rendering
                 if (!_debug || !_debug.shader || !_debug.shader.isSupported ||
                     _debug.shader.name != "CLAX/GBufferDebug")
                     return Reject("Assign the supported CLAX/GBufferDebug material.");
-                _debugPass = _debug.FindPass("DisplayStored");
-                if (_debugPass < 0 || !_debug.GetShaderPassEnabled("ClaxGBufferDebug"))
-                    return Reject("DisplayStored pass unavailable.");
+                _consumerPass = _debug.FindPass(ConsumerName);
+                if (_consumerPass < 0 || !_debug.GetShaderPassEnabled(ConsumerTag))
+                    return Reject($"{ConsumerName} pass unavailable.");
                 if (!DeckReady(camera))
                     return Reject("Check Arena Deck, baked normals and the ClaxGBuffer pass.");
                 if (_count != 0)
@@ -176,19 +267,29 @@ namespace CLAX.Rendering
         {
             cmd.SetGlobalMatrix(VP, Matrix4x4.identity);
             cmd.EndSample("CLAX Stored Geometry");
-            cmd.BeginSample("CLAX GBuffer Debug");
+            cmd.BeginSample(ConsumerSample);
             cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
             cmd.SetViewport(camera.pixelRect);
-            cmd.DrawProcedural(Matrix4x4.identity, _debug, _debugPass,
+            cmd.DrawProcedural(Matrix4x4.identity, _debug, _consumerPass,
                 MeshTopology.Triangles, 3, 1, _targets.Properties);
-            cmd.EndSample("CLAX GBuffer Debug");
+            cmd.EndSample(ConsumerSample);
         }
 
         internal void ReportSubmitted(string pass)
         {
-            if (_reported || !Application.isPlaying)
+            if (!Application.isPlaying || (_reported && (!IsLit || _submittedSun == _hasSun)))
                 return;
 
+            string lights = string.Empty;
+            if (IsLit)
+            {
+                if (!_hasSun && _submittedSun != false)
+                    Debug.LogWarning($"{Prefix} No usable directional light. Directional contribution is zero.");
+                _submittedSun = _hasSun;
+                lights = $"; Sun={_hasSun}; Direction={Triplet(_sunDirection)}; SunRGB={Triplet(_sunRGB)}; " +
+                    $"Point={Triplet(ArenaPoint.PositionRadius)}; Radius={Number(ArenaPoint.PositionRadius.w)}; " +
+                    $"PointRGB={Triplet(ArenaPoint.RGB)}";
+            }
             _reported = true;
             Debug.Log($"{Prefix} Submitted; Path=Stored; View={_view}; API={SystemInfo.graphicsDeviceType}; " +
                 $"Size={_width}x{_height}; Samples={_targets.D.antiAliasing}; " +
@@ -196,8 +297,14 @@ namespace CLAX.Rendering
                 $"G1={_targets.Normal.name}/{_targets.Normal.graphicsFormat}; " +
                 $"D={_targets.D.name}/{_targets.D.depthStencilFormat}; " +
                 $"DepthChoice={_targets.DepthChoice}; ReversedZ={SystemInfo.usesReversedZBuffer}; " +
-                $"AgentPass={pass}; RequestedCount={_count}");
+                $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{lights}");
         }
+
+        private static string Number(float value) =>
+            value.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
+
+        private static string Triplet(Vector4 value) =>
+            $"({Number(value.x)}, {Number(value.y)}, {Number(value.z)})";
 
         private void Release()
         {
@@ -213,6 +320,8 @@ namespace CLAX.Rendering
                 state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
             {
                 Release();
+                _submittedSun = null;
+                _unsupportedProjection = false;
                 _failed = false;
             }
         }
@@ -265,6 +374,7 @@ namespace CLAX.Rendering
 
             private bool TryDepth(GraphicsFormat format, int width, int height, out string reason)
             {
+                // Sample can report false for readable depth. Only render or creation failure selects the fallback.
                 if (!SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render))
                 {
                     reason = "unsupported depth render usage";

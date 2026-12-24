@@ -121,7 +121,7 @@ namespace CLAX.Rendering
                     Debug.LogWarning("[CLAX][Stored] SKIPPED; No culling parameters. Clearing the camera only.");
                 }
                 bool stored = game && _stored != null && hasCullingParameters &&
-                    _stored.TryPrepare(camera, _gpuInstances);
+                    _stored.TryPrepare(camera, _gpuInstances, cullingResults);
 
                 GpuInstanceRenderer.Submission submission = default;
                 bool prepare = hasCullingParameters && game && _gpuInstances != null;
