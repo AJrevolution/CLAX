@@ -15,13 +15,17 @@ namespace CLAX.Rendering
         EyeDepth = 4,
         SurfaceClass = 5,
         Lit = 6,
-        NativeLit = 7
+        NativeLit = 7,
+        CompactLit = 8
     }
 
     internal sealed class StoredGBuffer : IDisposable
     {
         private const string Prefix = "[CLAX][Stored]";
-        private const GraphicsFormat ColorFormat = GraphicsFormat.R8G8B8A8_UNorm;
+        private const GraphicsFormat SurfaceFormat = GraphicsFormat.R8G8B8A8_UNorm;
+        private const GraphicsFormat CompactNormalFormat = GraphicsFormat.R8G8_UNorm;
+        private readonly GraphicsFormat _normalFormat;
+        private readonly GlobalKeyword _octKeyword;
         private static readonly int G0 = Shader.PropertyToID("_ClaxG0");
         private static readonly int G1 = Shader.PropertyToID("_ClaxG1");
         private static readonly int Depth = Shader.PropertyToID("_ClaxDepth");
@@ -39,7 +43,7 @@ namespace CLAX.Rendering
         private bool _failed;
         private bool _reported;
 
-        private bool IsLit => _view == StoredGBufferView.Lit;
+        private bool IsLit => _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
         private string ConsumerName => IsLit ? "LightStored" : "DisplayStored";
         private string ConsumerTag => IsLit ? "ClaxStoredLighting" : "ClaxGBufferDebug";
         private string ConsumerSample => IsLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
@@ -47,6 +51,8 @@ namespace CLAX.Rendering
         internal StoredGBuffer(StoredGBufferView view, Material debug, int count)
         {
             _view = view;
+            _normalFormat = view == StoredGBufferView.CompactLit ? CompactNormalFormat : SurfaceFormat;
+            _octKeyword = GlobalKeyword.Create("CLAX_G1_OCT8");
             _debug = debug;
             _count = count;
 #if UNITY_EDITOR
@@ -82,7 +88,7 @@ namespace CLAX.Rendering
             {
                 if (_failed)
                     return false;
-                if (_targets != null && _targets.Valid(width, height))
+                if (_targets != null && _targets.Valid(width, height, _normalFormat))
                     return true;
             }
 
@@ -93,10 +99,16 @@ namespace CLAX.Rendering
             _failed = false;
             try
             {
-                if ((int)_view < 1 || (int)_view > (int)StoredGBufferView.Lit)
+                bool standard = (int)_view >= (int)StoredGBufferView.OverviewGrid &&
+                                (int)_view <= (int)StoredGBufferView.Lit;
+                if (!standard && _view != StoredGBufferView.CompactLit)
                     return Reject("Invalid stored view.");
-                if (SystemInfo.supportedRenderTargetCount < 2 || !Supports(ColorFormat))
-                    return Reject("Two renderable, sampleable RGBA8 UNorm targets required.");
+                if (SystemInfo.supportedRenderTargetCount < 2)
+                    return Reject("Two simultaneous color targets required.");
+                if (!Supports(SurfaceFormat))
+                    return Reject($"G0 requires Render and Sample support for {SurfaceFormat}.");
+                if (!Supports(_normalFormat))
+                    return Reject($"G1 requires Render and Sample support for {_normalFormat}.");
                 if (width > SystemInfo.maxTextureSize || height > SystemInfo.maxTextureSize ||
                     (_view == StoredGBufferView.OverviewGrid && (width < 2 || height < 2)))
                     return Reject("Unsupported viewport extent.");
@@ -116,7 +128,7 @@ namespace CLAX.Rendering
                 var next = new Targets();
                 try
                 {
-                    next.Create(width, height);
+                    next.Create(width, height, _normalFormat);
                 }
                 catch
                 {
@@ -152,6 +164,7 @@ namespace CLAX.Rendering
         internal void BeginGeometry(CommandBuffer cmd)
         {
             cmd.BeginSample("CLAX Stored Geometry");
+            cmd.SetKeyword(_octKeyword, _normalFormat == CompactNormalFormat);
             cmd.SetRenderTarget(_targets.Binding);
             cmd.SetViewport(new Rect(0, 0, _width, _height));
             cmd.ClearRenderTarget(true, true, Color.clear, 1f);
@@ -167,6 +180,7 @@ namespace CLAX.Rendering
             cmd.SetViewport(camera.pixelRect);
             cmd.DrawProcedural(Matrix4x4.identity, _debug, _consumerPass,
                 MeshTopology.Triangles, 3, 1, _targets.Properties);
+            cmd.SetKeyword(_octKeyword, false);
             cmd.EndSample(ConsumerSample);
         }
 
@@ -225,10 +239,11 @@ namespace CLAX.Rendering
             internal string DepthChoice;
             private GraphicsFormat _depthFormat;
 
-            internal void Create(int width, int height)
+            internal void Create(int width, int height, GraphicsFormat normalFormat)
             {
-                Surface = Allocate("CLAX G0", width, height, ColorFormat, GraphicsFormat.None);
-                Normal = Allocate("CLAX G1", width, height, ColorFormat, GraphicsFormat.None);
+                Surface = Allocate("CLAX G0", width, height, SurfaceFormat, GraphicsFormat.None);
+                string normalName = normalFormat == CompactNormalFormat ? "CLAX G1 Oct8" : "CLAX G1";
+                Normal = Allocate(normalName, width, height, normalFormat, GraphicsFormat.None);
                 if (TryDepth(GraphicsFormat.D32_SFloat, width, height, out string preferredError))
                     DepthChoice = "Preferred";
                 else
@@ -238,7 +253,7 @@ namespace CLAX.Rendering
                     DepthChoice = $"D24S8 fallback (D32: {preferredError})";
                 }
 
-                if (!Valid(width, height))
+                if (!Valid(width, height, normalFormat))
                     throw new InvalidOperationException("Incomplete stored targets.");
 
                 Binding = new RenderTargetBinding(
@@ -311,9 +326,9 @@ namespace CLAX.Rendering
                 }
             }
 
-            internal bool Valid(int width, int height) =>
-                Matches(Surface, width, height, ColorFormat, GraphicsFormat.None) &&
-                Matches(Normal, width, height, ColorFormat, GraphicsFormat.None) &&
+            internal bool Valid(int width, int height, GraphicsFormat normalFormat) =>
+                Matches(Surface, width, height, SurfaceFormat, GraphicsFormat.None) &&
+                Matches(Normal, width, height, normalFormat, GraphicsFormat.None) &&
                 Matches(D, width, height, GraphicsFormat.None, _depthFormat);
 
             private static bool Matches(RenderTexture rt, int w, int h,

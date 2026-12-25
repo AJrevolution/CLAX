@@ -66,6 +66,7 @@ Shader "CLAX/Arena"
             #pragma target 4.5
             #pragma vertex StoredDeckVert
             #pragma fragment StoredDeckFrag
+            #pragma multi_compile _ CLAX_G1_OCT8
             #include "UnityCG.cginc"
             #include "ClaxGBuffer.hlsl"
 

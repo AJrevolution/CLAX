@@ -103,6 +103,7 @@ Shader "CLAX/GpuInstances"
             #pragma fragment RigidStoredFrag
             #pragma multi_compile_instancing
             #pragma instancing_options procedural:Setup
+            #pragma multi_compile _ CLAX_G1_OCT8
 
             #define CLAX_STORED 1
             #include "RigidAnimationVertex.hlsl"
@@ -120,6 +121,7 @@ Shader "CLAX/GpuInstances"
             #pragma fragment RigidStoredFrag
             #pragma multi_compile_instancing
             #pragma instancing_options procedural:Setup
+            #pragma multi_compile _ CLAX_G1_OCT8
 
             #define CLAX_COMPACTED 1
             #define CLAX_STORED 1

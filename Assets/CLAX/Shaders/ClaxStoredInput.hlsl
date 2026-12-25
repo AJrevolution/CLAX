@@ -4,7 +4,12 @@
 #include "ClaxDeferredCommon.hlsl"
 
 Texture2D<float4> _ClaxG0;
+#if defined(CLAX_G1_OCT8)
+#include "ClaxNormalPacking.hlsl"
+Texture2D<float2> _ClaxG1;
+#else
 Texture2D<float4> _ClaxG1;
+#endif
 Texture2D<float> _ClaxDepth;
 
 int2 LogicalPixel(float2 topUV, out int mode)
@@ -43,10 +48,24 @@ bool ReadStored(int2 pixel, out StoredPixel data)
     if (data.code == 0u)
         return true;
 
+   #if defined(CLAX_G1_OCT8)
+    if (data.code != 128u && data.code != 255u)
+        return false;
+
+    float2 rg = _ClaxG1.Load(address).xy;
+    if (!ClaxDecodeOct(rg, data.surface.normalWS))
+        return false;
+
+    data.surface.albedo = g0.rgb;
+    // All rigid parts share one roughness. The deck has its own.
+    data.surface.roughness = (data.code == 128u ? 204.0 : 102.0) / 255.0;
+    float raw = _ClaxDepth.Load(address);
+#else
     float4 g1 = _ClaxG1.Load(address);
     float raw = _ClaxDepth.Load(address);
     if (!ClaxDecodeSurface(data.code, g0.rgb, g1, data.surface))
         return false;
+#endif
 
 #if defined(SHADER_API_GLCORE) || defined(SHADER_API_GLES3)
         float2 clipScaleBias = float2(2.0, -1.0);

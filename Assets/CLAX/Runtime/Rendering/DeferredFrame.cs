@@ -108,7 +108,8 @@ namespace CLAX.Rendering
                 presentation.SetMatrix(ClipToView, inverse);
             }
 
-            if (view == StoredGBufferView.Lit || view == StoredGBufferView.NativeLit)
+            if (view == StoredGBufferView.Lit || view == StoredGBufferView.NativeLit ||
+                view == StoredGBufferView.CompactLit)
                 SetLighting(camera, culling, block);
         }
 

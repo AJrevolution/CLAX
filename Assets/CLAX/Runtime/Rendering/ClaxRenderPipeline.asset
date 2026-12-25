@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CLAX.Rendering.ClaxRenderPipelineAsset
   _enableNativeSubpassProof: 0
   _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
-  _storedView: 6
+  _storedView: 0
   _gbufferDebugMaterial: {fileID: 2100000, guid: c50ecca9be2c7e047ab6ab27592c1e77, type: 2}
   _enableGpuInstances: 1
   _useIndirectInstances: 1

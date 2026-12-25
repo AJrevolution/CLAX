@@ -61,6 +61,7 @@ Shader "CLAX/GBufferDebug"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment LitFrag
+            #pragma multi_compile _ CLAX_G1_OCT8
             #include "ClaxStoredInput.hlsl"
 
                        float4 LitFrag(Interpolators input) : SV_Target
