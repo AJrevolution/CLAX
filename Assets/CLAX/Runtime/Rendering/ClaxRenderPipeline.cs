@@ -17,6 +17,7 @@ namespace CLAX.Rendering
 
         private static readonly ShaderTagId StoredPass = new ShaderTagId("ClaxGBuffer");
         private readonly StoredGBuffer _stored;
+        private readonly NativeDeferredLighting _nativeLighting;
         private readonly bool _diagnosticRequested;
         private bool _reportedCullingFailure;
         private readonly NativeSubpassProof _nativeSubpassProof;
@@ -41,13 +42,15 @@ namespace CLAX.Rendering
             RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses,
             StoredGBufferView storedView, Material debugMaterial)
         {
-            bool stored = storedView != StoredGBufferView.Off;
-            _diagnosticRequested = stored || enableNativeSubpassProof;
-            if (stored && enableNativeSubpassProof)
-                Debug.LogWarning("[CLAX][Stored] SKIPPED; Select either native or stored. Using forward path.");
+            bool deferred = storedView != StoredGBufferView.Off;
+            _diagnosticRequested = deferred || enableNativeSubpassProof;
+            if (deferred && enableNativeSubpassProof)
+                Debug.LogWarning("[CLAX][SRP] SKIPPED; Disable the proof or set Stored View to Off. Using forward path.");
             else if (enableNativeSubpassProof)
                 _nativeSubpassProof = new NativeSubpassProof(nativeSubpassMaterial);
-            else if (stored)
+            else if (storedView == StoredGBufferView.NativeLit)
+                _nativeLighting = new NativeDeferredLighting(debugMaterial, instanceCount);
+            else if (deferred)
                 _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount);
 
             if (enableGpuInstances && instanceCount != 0)
@@ -115,27 +118,59 @@ namespace CLAX.Rendering
                     cullingResults = context.Cull(ref cullingParameters);
 
                 bool game = camera.cameraType == CameraType.Game;
-                if (game && _stored != null && !hasCullingParameters && !_reportedCullingFailure)
+                if (game && (_stored != null || _nativeLighting != null) &&
+                    !hasCullingParameters && !_reportedCullingFailure)
                 {
                     _reportedCullingFailure = true;
-                    Debug.LogWarning("[CLAX][Stored] SKIPPED; No culling parameters. Clearing the camera only.");
+                    string tag = _nativeLighting != null ? "[CLAX][NativeLit]" : "[CLAX][Stored]";
+                    Debug.LogWarning($"{tag} SKIPPED; No culling parameters. Clearing the camera only.");
                 }
-                bool stored = game && _stored != null && hasCullingParameters &&
+
+                bool eligible = game && hasCullingParameters;
+                bool native = eligible && _nativeLighting != null &&
+                    _nativeLighting.TryPrepare(camera, _gpuInstances, cullingResults);
+                bool stored = eligible && _stored != null &&
                     _stored.TryPrepare(camera, _gpuInstances, cullingResults);
 
+                context.SetupCameraProperties(camera);
                 GpuInstanceRenderer.Submission submission = default;
-                bool prepare = hasCullingParameters && game && _gpuInstances != null;
-                executingInstances = stored && prepare;
+                bool prepare = eligible && _gpuInstances != null;
+                executingInstances = (native || stored) && prepare;
                 bool recordedInstances = prepare &&
                     _gpuInstances.TryPrepareFrame(camera, _commands, out submission);
-                if (stored && prepare && !recordedInstances)
-                    stored = _stored.Reject("Agent preparation failed. Check the instance diagnostic.");
-
-                context.SetupCameraProperties(camera);
-                if (stored)
+                if (prepare && !recordedInstances)
                 {
-                    _stored.BeginGeometry(_commands, camera);
+                    const string reason = "Agent preparation failed. Check the instance diagnostic.";
+                    if (native)
+                        native = _nativeLighting.Reject(reason);
+                    if (stored)
+                        stored = _stored.Reject(reason);
                 }
+
+                bool deferred = native || stored;
+                RendererList opaqueList = default;
+                if (hasCullingParameters)
+                {
+                    var sortingSettings = new SortingSettings(camera)
+                    {
+                        criteria = SortingCriteria.CommonOpaque
+                    };
+                    var drawingSettings = new DrawingSettings(deferred ? StoredPass : OpaquePass, sortingSettings)
+                    {
+                        enableDynamicBatching = false,
+                        enableInstancing = false
+                    };
+                    var filteringSettings = new FilteringSettings(
+                        RenderQueueRange.opaque, camera.cullingMask);
+                    var listParameters = new RendererListParams(
+                        cullingResults, drawingSettings, filteringSettings);
+                    opaqueList = context.CreateRendererList(ref listParameters);
+                }
+
+                if (native)
+                    _nativeLighting.BeginGeometry(_commands);
+                else if (stored)
+                    _stored.BeginGeometry(_commands);
                 else
                 {
                     _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
@@ -149,25 +184,13 @@ namespace CLAX.Rendering
 
                 if (hasCullingParameters)
                 {
-                    var sortingSettings = new SortingSettings(camera)
-                    {
-                        criteria = SortingCriteria.CommonOpaque
-                    };
-                    var drawingSettings = new DrawingSettings(stored ? StoredPass : OpaquePass, sortingSettings)
-                    {
-                        enableDynamicBatching = false,
-                        enableInstancing = false
-                    };
-                    var filteringSettings = new FilteringSettings(
-                        RenderQueueRange.opaque, camera.cullingMask);
-                    var listParameters = new RendererListParams(
-                        cullingResults, drawingSettings, filteringSettings);
-                    RendererList opaqueList = context.CreateRendererList(ref listParameters);
                     _commands.DrawRendererList(opaqueList);
-
                     if (recordedInstances)
-                        _gpuInstances.RecordDraw(_commands, stored, ref submission);
-                    if (stored)
+                        _gpuInstances.RecordDraw(_commands, deferred, ref submission);
+
+                    if (native)
+                        _nativeLighting.LightAndPresent(_commands, camera);
+                    else if (stored)
                         _stored.Present(_commands, camera);
                 }
 
@@ -187,7 +210,9 @@ namespace CLAX.Rendering
 #endif
                 }
 
-                if (stored)
+                if (native)
+                    _nativeLighting.ReportSubmitted(recordedInstances ? submission.passName : "None");
+                else if (stored)
                     _stored.ReportSubmitted(recordedInstances ? submission.passName : "None");
                 else if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
@@ -223,6 +248,7 @@ namespace CLAX.Rendering
             {
                 _commands.Release();
                 _stored?.Dispose();
+                _nativeLighting?.Dispose();
                 _nativeSubpassProof?.Dispose();
                 _gpuInstances?.Dispose();
             }

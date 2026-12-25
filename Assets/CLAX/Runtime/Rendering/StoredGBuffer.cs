@@ -14,32 +14,18 @@ namespace CLAX.Rendering
         WorldNormal = 3,
         EyeDepth = 4,
         SurfaceClass = 5,
-        Lit = 6
+        Lit = 6,
+        NativeLit = 7
     }
 
     internal sealed class StoredGBuffer : IDisposable
     {
         private const string Prefix = "[CLAX][Stored]";
         private const GraphicsFormat ColorFormat = GraphicsFormat.R8G8B8A8_UNorm;
-        private static readonly int VP = Shader.PropertyToID("_ClaxStoredVP");
         private static readonly int G0 = Shader.PropertyToID("_ClaxG0");
         private static readonly int G1 = Shader.PropertyToID("_ClaxG1");
         private static readonly int Depth = Shader.PropertyToID("_ClaxDepth");
-        private static readonly int Display = Shader.PropertyToID("_ClaxDisplay");
-        private static readonly int DepthRows = Shader.PropertyToID("_ClaxDepthRows");
-        private static readonly int ClipToView = Shader.PropertyToID("_ClaxClipToView");
-        private static readonly int ViewToWorld = Shader.PropertyToID("_ClaxViewToWorld");
-        private static readonly int CameraWS = Shader.PropertyToID("_ClaxCameraWS");
-        private static readonly int SunDirection = Shader.PropertyToID("_ClaxSunDirection");
-        private static readonly int SunRGB = Shader.PropertyToID("_ClaxSunRGB");
-        private static readonly int PointPositionRadius = Shader.PropertyToID("_ClaxPointPositionRadius");
-        private static readonly int PointRGB = Shader.PropertyToID("_ClaxPointRGB");
-
-        private static class ArenaPoint
-        {
-            internal static readonly Vector4 PositionRadius = new Vector4(-1.25f, 3f, -4f, 5.5f);
-            internal static readonly Vector4 RGB = new Vector4(0.50f, 0.75f, 1f, 0f);
-        }
+        private readonly DeferredFrame _frame = new DeferredFrame();
 
         private readonly StoredGBufferView _view;
         private readonly Material _debug;
@@ -47,10 +33,6 @@ namespace CLAX.Rendering
         private Targets _targets;
         private int _consumerPass;
         private bool _unsupportedProjection;
-        private bool _hasSun;
-        private bool? _submittedSun;
-        private Vector4 _sunDirection;
-        private Vector4 _sunRGB;
         private int _width;
         private int _height;
         private UnityEngine.SceneManagement.Scene _scene;
@@ -74,7 +56,7 @@ namespace CLAX.Rendering
 
         internal bool TryPrepare(Camera camera, GpuInstanceRenderer agents, CullingResults culling)
         {
-            if (IsLit && !SupportsProjection(camera))
+            if (IsLit && !DeferredFrame.SupportsProjection(camera))
             {
                 if (!_unsupportedProjection)
                     Debug.LogWarning($"{Prefix} SKIPPED; Lit requires a non-oblique perspective camera. Using forward path.");
@@ -87,57 +69,8 @@ namespace CLAX.Rendering
             if (!TryPrepareTargets(camera, agents))
                 return false;
 
-            if (IsLit)
-                SetLighting(camera, culling, _targets.Properties);
+            _frame.Prepare(camera, culling, _view, _targets.Properties);
             return true;
-        }
-
-        private static bool SupportsProjection(Camera camera)
-        {
-            Matrix4x4 p = camera.projectionMatrix;
-            if (camera.orthographic || !(camera.nearClipPlane > 0f && camera.farClipPlane > camera.nearClipPlane))
-                return false;
-
-            for (int i = 0; i < 16; i++)
-                if (float.IsNaN(p[i]) || float.IsInfinity(p[i]))
-                    return false;
-
-            return p.m00 > 0f && p.m11 > 0f && p.m20 == 0f && p.m21 == 0f &&
-                p.m30 == 0f && p.m31 == 0f && p.m32 == -1f && p.m33 == 0f &&
-                Mathf.Abs(p.determinant) > 1e-8f;
-        }
-
-        private void SetLighting(Camera camera, CullingResults culling, MaterialPropertyBlock block)
-        {
-            _sunDirection = Vector4.zero;
-            _sunRGB = Vector4.zero;
-            _hasSun = false;
-            var lights = culling.visibleLights;
-            for (int i = 0; i < lights.Length; i++)
-            {
-                VisibleLight light = lights[i];
-                if (light.lightType != LightType.Directional)
-                    continue;
-
-                Vector3 forward = light.localToWorldMatrix.GetColumn(2);
-                float lengthSq = forward.sqrMagnitude;
-                if (lengthSq > 1e-8f && !float.IsInfinity(lengthSq))
-                {
-                    _sunDirection = -forward / Mathf.Sqrt(lengthSq);
-                    Color color = light.finalColor;
-                    _sunRGB = new Vector4(color.r, color.g, color.b, 0f);
-                    _hasSun = true;
-                }
-                break;
-            }
-
-            Matrix4x4 viewToWorld = camera.cameraToWorldMatrix;
-            block.SetMatrix(ViewToWorld, viewToWorld);
-            block.SetVector(CameraWS, viewToWorld.GetColumn(3));
-            block.SetVector(SunDirection, _sunDirection);
-            block.SetVector(SunRGB, _sunRGB);
-            block.SetVector(PointPositionRadius, ArenaPoint.PositionRadius);
-            block.SetVector(PointRGB, ArenaPoint.RGB);
         }
 
         private bool TryPrepareTargets(Camera camera, GpuInstanceRenderer agents)
@@ -177,15 +110,8 @@ namespace CLAX.Rendering
                 _consumerPass = _debug.FindPass(ConsumerName);
                 if (_consumerPass < 0 || !_debug.GetShaderPassEnabled(ConsumerTag))
                     return Reject($"{ConsumerName} pass unavailable.");
-                if (!DeckReady(camera))
-                    return Reject("Check Arena Deck, baked normals and the ClaxGBuffer pass.");
-                if (_count != 0)
-                {
-                    if (agents == null)
-                        return Reject("Enable GPU instances or set count to zero.");
-                    if (!agents.TryResolveStoredPass(out string error))
-                        return Reject(error);
-                }
+                if (!DeferredFrame.GeometryReady(camera, _count, agents, out string reason))
+                    return Reject(reason);
 
                 var next = new Targets();
                 try
@@ -207,29 +133,7 @@ namespace CLAX.Rendering
             {
                 return Reject($"{error.GetType().Name}: {error.Message}");
             }
-        }
-
-        private static bool DeckReady(Camera camera)
-        {
-            foreach (GameObject root in camera.gameObject.scene.GetRootGameObjects())
-            {
-                if (root.name != "Arena Deck")
-                    continue;
-                if (!root.activeInHierarchy || (camera.cullingMask & (1 << root.layer)) == 0 ||
-                    !root.TryGetComponent<MeshRenderer>(out var renderer) || !renderer.enabled ||
-                    renderer.forceRenderingOff || !root.TryGetComponent<MeshFilter>(out var filter))
-                    return false;
-
-                Mesh mesh = filter.sharedMesh;
-                Material mat = renderer.sharedMaterial;
-                return mesh && mesh.subMeshCount == 1 && mesh.HasVertexAttribute(VertexAttribute.Normal)
-                    && mesh.HasVertexAttribute(VertexAttribute.Color) && mat && mat.shader
-                    && mat.shader.isSupported && mat.shader.name == "CLAX/Arena"
-                    && mat.renderQueue <= RenderQueueRange.opaque.upperBound
-                    && mat.FindPass("ArenaGBuffer") >= 0 && mat.GetShaderPassEnabled("ClaxGBuffer");
-            }
-            return false;
-        }
+        }        
 
         private static bool Supports(GraphicsFormat format) =>
             SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render) &&
@@ -245,27 +149,18 @@ namespace CLAX.Rendering
             return false;
         }
 
-        internal void BeginGeometry(CommandBuffer cmd, Camera camera)
+        internal void BeginGeometry(CommandBuffer cmd)
         {
-            Matrix4x4 logical = camera.projectionMatrix;
-            Matrix4x4 gpu = GL.GetGPUProjectionMatrix(logical, true);
-            bool rowZeroTop = SystemInfo.graphicsUVStartsAtTop == (gpu.m11 * logical.m11 > 0f);
-            MaterialPropertyBlock block = _targets.Properties;
-            block.SetVector(Display, new Vector4(_width, _height, (int)_view, rowZeroTop ? 1f : 0f));
-            block.SetVector(DepthRows, new Vector4(gpu.m22, gpu.m23, gpu.m32, gpu.m33));
-            block.SetMatrix(ClipToView, logical.inverse);
-
             cmd.BeginSample("CLAX Stored Geometry");
             cmd.SetRenderTarget(_targets.Binding);
             cmd.SetViewport(new Rect(0, 0, _width, _height));
-            // Unity converts the logical far clear for reversed depth.
             cmd.ClearRenderTarget(true, true, Color.clear, 1f);
-            cmd.SetGlobalMatrix(VP, gpu * camera.worldToCameraMatrix);
+            cmd.SetGlobalMatrix(DeferredFrame.VP, _frame.GeometryVP);
         }
 
         internal void Present(CommandBuffer cmd, Camera camera)
         {
-            cmd.SetGlobalMatrix(VP, Matrix4x4.identity);
+            cmd.SetGlobalMatrix(DeferredFrame.VP, Matrix4x4.identity);
             cmd.EndSample("CLAX Stored Geometry");
             cmd.BeginSample(ConsumerSample);
             cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
@@ -277,19 +172,10 @@ namespace CLAX.Rendering
 
         internal void ReportSubmitted(string pass)
         {
-            if (!Application.isPlaying || (_reported && (!IsLit || _submittedSun == _hasSun)))
+            if (!Application.isPlaying || (_reported && (!IsLit || !_frame.SunChanged)))
                 return;
 
-            string lights = string.Empty;
-            if (IsLit)
-            {
-                if (!_hasSun && _submittedSun != false)
-                    Debug.LogWarning($"{Prefix} No usable directional light. Directional contribution is zero.");
-                _submittedSun = _hasSun;
-                lights = $"; Sun={_hasSun}; Direction={Triplet(_sunDirection)}; SunRGB={Triplet(_sunRGB)}; " +
-                    $"Point={Triplet(ArenaPoint.PositionRadius)}; Radius={Number(ArenaPoint.PositionRadius.w)}; " +
-                    $"PointRGB={Triplet(ArenaPoint.RGB)}";
-            }
+            string lights = IsLit ? _frame.DescribeLights(Prefix) : string.Empty;
             _reported = true;
             Debug.Log($"{Prefix} Submitted; Path=Stored; View={_view}; API={SystemInfo.graphicsDeviceType}; " +
                 $"Size={_width}x{_height}; Samples={_targets.D.antiAliasing}; " +
@@ -299,12 +185,6 @@ namespace CLAX.Rendering
                 $"DepthChoice={_targets.DepthChoice}; ReversedZ={SystemInfo.usesReversedZBuffer}; " +
                 $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{lights}");
         }
-
-        private static string Number(float value) =>
-            value.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
-
-        private static string Triplet(Vector4 value) =>
-            $"({Number(value.x)}, {Number(value.y)}, {Number(value.z)})";
 
         private void Release()
         {
@@ -320,7 +200,7 @@ namespace CLAX.Rendering
                 state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
             {
                 Release();
-                _submittedSun = null;
+                _frame.Reset();
                 _unsupportedProjection = false;
                 _failed = false;
             }
