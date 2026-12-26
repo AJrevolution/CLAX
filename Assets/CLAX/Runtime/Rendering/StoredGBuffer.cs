@@ -19,7 +19,8 @@ namespace CLAX.Rendering
         CompactLit = 8,
         MatchedFragment = 9,
         ComputeLit = 10,
-        FieldLit = 11
+        FieldLit = 11,
+        EventLit = 12
     }
 
     internal sealed class StoredGBuffer : IDisposable
@@ -44,6 +45,9 @@ namespace CLAX.Rendering
         private readonly Material _debug;
         private readonly ComputeShader _lighting;
         private readonly ArenaLightingField _field;
+        private readonly ArenaFieldEvents _events;
+        private Camera _eventCamera;
+        private bool _eventReported;
         private readonly int _count;
 
         private Targets _targets;
@@ -61,7 +65,9 @@ namespace CLAX.Rendering
 
         private bool IsCompute => _view == StoredGBufferView.ComputeLit;
         private bool IsMatched => IsCompute || _view == StoredGBufferView.MatchedFragment;
-        private bool IsField => _view == StoredGBufferView.FieldLit;
+        internal static bool UsesField(StoredGBufferView view) =>
+            view == StoredGBufferView.FieldLit || view == StoredGBufferView.EventLit;
+        private bool IsField => UsesField(_view);
         private bool IsDirectLit => IsField || _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
         private bool IsLit => IsDirectLit || IsMatched;
         private int GroupsX => (_width + GroupSize - 1) / GroupSize;
@@ -69,7 +75,7 @@ namespace CLAX.Rendering
 
         private string ConsumerName => _view switch
         {
-            StoredGBufferView.FieldLit => "LightFieldStored",
+            _ when IsField => "LightFieldStored",
             StoredGBufferView.ComputeLit => KernelName,
             StoredGBufferView.MatchedFragment => "LightMatched",
             _ => IsDirectLit ? "LightStored" : "DisplayStored"
@@ -84,11 +90,39 @@ namespace CLAX.Rendering
             _debug = debug;
             _count = count;
             _lighting = lighting;
+            if (view == StoredGBufferView.EventLit)
+                _events = new ArenaFieldEvents();
             if (IsField)
-                _field = new ArenaLightingField(arenaFieldShader);
+                _field = new ArenaLightingField(arenaFieldShader, _events != null);
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
 #endif
+        }
+
+        internal bool TryQueueEvent(Camera camera, FieldCommand command)
+        {
+            if (_events == null || _eventCamera != camera || _failed || _unsupportedProjection)
+                return false;
+
+            _events.Queue(command);
+            return true;
+        }
+
+        internal void SuspendEventInput(Camera camera)
+        {
+            if (_events != null && _eventCamera == camera)
+                _eventCamera = null;
+        }
+
+        internal void ResetEvents(Camera camera, bool refresh)
+        {
+            if (_events == null || (_eventCamera && _eventCamera != camera))
+                return;
+
+            _events.Reset();
+            _eventCamera = null;
+            if (refresh)
+                _field.InvalidateContents();
         }
 
         internal bool TryPrepare(Camera camera, GpuInstanceRenderer agents, CullingResults culling)
@@ -250,6 +284,14 @@ namespace CLAX.Rendering
 
         internal void BeginGeometry(CommandBuffer cmd)
         {
+            if (_events != null)
+            {
+                int frame = Time.frameCount;
+                if (!_events.HasSample(frame))
+                    _events.Sample(frame, Time.unscaledTimeAsDouble);
+
+                _field.SetPulseAges(_events.Current);
+            }
             _field?.RecordIfNeeded(cmd);
             cmd.BeginSample("CLAX Stored Geometry");
             cmd.SetKeyword(_octKeyword, _normalFormat == CompactNormalFormat);
@@ -320,11 +362,24 @@ namespace CLAX.Rendering
 
         internal void AbortSubmission() => _field?.AbortSubmission();
 
-        internal void ReportSubmitted(string pass)
+        internal void ReportSubmitted(string pass, Camera camera)
         {
             bool fieldBuilt = _field?.CommitSubmission() ?? false;
-            if (!Application.isPlaying || (_reported && !fieldBuilt && (!IsLit || !_frame.SunChanged)))
+            if (!Application.isPlaying)
                 return;
+
+            if (_events != null)
+            {
+                if (!_eventCamera || !_eventCamera.isActiveAndEnabled)
+                    _eventCamera = camera;
+                if (_eventReported)
+                    return;
+                _eventReported = true;
+            }
+            else if (_reported && !fieldBuilt && (!IsLit || !_frame.SunChanged))
+            {
+                return;
+            }
 
             string lights = IsLit ? _frame.DescribeLights(Prefix) : string.Empty;
             string output = _field?.Describe(fieldBuilt) ?? string.Empty;
@@ -348,6 +403,8 @@ namespace CLAX.Rendering
 
         private void Release(bool disposing = false)
         {
+            _events?.Reset();
+            _eventCamera = null;
             _targets?.Dispose();
             _targets = null;
             if (disposing)
@@ -365,6 +422,7 @@ namespace CLAX.Rendering
             {
                 Release();
                 _frame.Reset();
+                _eventReported = false;
                 _unsupportedProjection = false;
                 _failed = false;
             }

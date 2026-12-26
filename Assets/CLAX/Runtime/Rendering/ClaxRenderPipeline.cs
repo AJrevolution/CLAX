@@ -17,6 +17,7 @@ namespace CLAX.Rendering
 
         private static readonly ShaderTagId StoredPass = new ShaderTagId("ClaxGBuffer");
         private readonly StoredGBuffer _stored;
+        private readonly ClaxRenderPipelineAsset _eventSource;
         private readonly NativeDeferredLighting _nativeLighting;
         private readonly bool _diagnosticRequested;
         private bool _reportedCullingFailure;
@@ -52,8 +53,12 @@ namespace CLAX.Rendering
             else if (storedView == StoredGBufferView.NativeLit)
                 _nativeLighting = new NativeDeferredLighting(debugMaterial, instanceCount);
             else if (deferred)
+            {
+                if (storedView == StoredGBufferView.EventLit)
+                    _eventSource = GraphicsSettings.currentRenderPipeline as ClaxRenderPipelineAsset;
                 _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount, deferredLightingShader,
-                storedView == StoredGBufferView.FieldLit ? arenaFieldShader : null);
+                    StoredGBuffer.UsesField(storedView) ? arenaFieldShader : null);
+            }
 
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(
@@ -79,6 +84,27 @@ namespace CLAX.Rendering
             {
                 EndContextRendering(context, cameras);
             }
+        }
+
+        internal bool TryQueueFieldEvent(Camera camera, FieldCommand command)
+        {
+            if (!Application.isPlaying || !Application.isFocused || disposed ||
+                !_eventSource || !_eventSource.EventLitRequested ||
+                !ReferenceEquals(RenderPipelineManager.currentPipeline, this) ||
+                !RenderPipelineManager.pipelineSwitchCompleted ||
+                !ReferenceEquals(GraphicsSettings.currentRenderPipeline, _eventSource) ||
+                !camera || !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game ||
+                camera.allowDynamicResolution || (camera.allowMSAA && QualitySettings.antiAliasing > 1) ||
+                !SupportsCamera(camera) || !DeferredFrame.SupportsProjection(camera))
+                return false;
+
+            return _stored != null && _stored.TryQueueEvent(camera, command);
+        }
+
+        internal void ResetFieldEvents(Camera camera, bool refresh)
+        {
+            if (!disposed && ReferenceEquals(RenderPipelineManager.currentPipeline, this))
+                _stored?.ResetEvents(camera, refresh);
         }
 
         private static bool SupportsCamera(Camera camera)
@@ -149,6 +175,9 @@ namespace CLAX.Rendering
                         stored = _stored.Reject(reason);
                 }
 
+                if (game && !stored)
+                    _stored?.SuspendEventInput(camera);
+
                 bool deferred = native || stored;
                 RendererList opaqueList = default;
                 if (hasCullingParameters)
@@ -215,7 +244,7 @@ namespace CLAX.Rendering
                 if (native)
                     _nativeLighting.ReportSubmitted(recordedInstances ? submission.passName : "None");
                 else if (stored)
-                    _stored.ReportSubmitted(recordedInstances ? submission.passName : "None");
+                    _stored.ReportSubmitted(recordedInstances ? submission.passName : "None", camera);
                 else if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
                 {

@@ -123,7 +123,7 @@ namespace CLAX.Rendering
 
             if (view != StoredGBufferView.Lit && view != StoredGBufferView.NativeLit &&
                 view != StoredGBufferView.CompactLit && view != StoredGBufferView.MatchedFragment &&
-                view != StoredGBufferView.FieldLit && !compute)
+                !StoredGBuffer.UsesField(view) && !compute)
                 return;
 
             _planes = new Vector4(camera.nearClipPlane, camera.farClipPlane, 0f, 0f);

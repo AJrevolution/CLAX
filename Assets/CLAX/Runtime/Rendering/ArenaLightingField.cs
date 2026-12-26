@@ -38,13 +38,21 @@ namespace CLAX.Rendering
         private RenderTexture _texture;
         private int _kernel = -1;
         private int _sourceCount = 2;
+        private Vector4 _warm = Warm;
+        private Vector4 _cool = Cool;
+        private ArenaFieldEvents.Ages? _applied;
         private ulong _requested = 1;
         private ulong? _pending;
         private ulong? _submitted;
 
-        internal ArenaLightingField(ComputeShader shader)
+        internal ArenaLightingField(ComputeShader shader, bool eventDriven)
         {
             _shader = shader;
+            if (eventDriven)
+            {
+                SetPulseAges(new ArenaFieldEvents.Ages(ArenaFieldEvents.Inactive, ArenaFieldEvents.Inactive));
+                return;
+            }
 #if !UNITY_EDITOR
             Application.focusChanged += OnFocus;
 #endif
@@ -60,11 +68,41 @@ namespace CLAX.Rendering
 
         internal void SetSourceCount(int count)
         {
+            if (_applied.HasValue)
+                throw new InvalidOperationException("Event lighting requires both source slots.");
             if (count == _sourceCount)
                 return;
 
-            ValidateInputs(count);
+            ValidateInputs(count, _warm, _cool);
             _sourceCount = count;
+            ++_requested;
+        }
+
+        internal static Vector4 Pulse(Vector4 source, int age)
+        {
+            if (age == ArenaFieldEvents.Inactive)
+                return new Vector4(source.x, source.y, 3f, 0f);
+            if (age < 0 || age >= ArenaFieldEvents.Duration)
+                throw new ArgumentOutOfRangeException(nameof(age));
+
+            float radius = 1f + Math.Min(age, 6) / 3f;
+            float intensity = Math.Min(1f, (ArenaFieldEvents.Duration - age) / 24f);
+            return new Vector4(source.x, source.y, radius, intensity);
+        }
+
+        internal void SetPulseAges(ArenaFieldEvents.Ages ages)
+        {
+            if (_applied.HasValue && _applied.Value.Warm == ages.Warm && _applied.Value.Cool == ages.Cool)
+                return;
+
+            Vector4 warm = Pulse(Warm, ages.Warm);
+            Vector4 cool = Pulse(Cool, ages.Cool);
+            ValidateInputs(2, warm, cool);
+
+            _warm = warm;
+            _cool = cool;
+            _sourceCount = 2;
+            _applied = ages;
             ++_requested;
         }
 
@@ -76,16 +114,18 @@ namespace CLAX.Rendering
             return true;
         }
 
-        private static void ValidateInputs(int count)
+        private static void ValidateInputs(int count, Vector4 warm, Vector4 cool)
         {
             if (count < 0 || count > 2)
                 throw new ArgumentOutOfRangeException(nameof(count), "Expected zero, one or two field sources.");
             if (!Finite(Domain) || Domain.z <= 0f || Domain.w <= 0f)
                 throw new InvalidOperationException("Invalid arena field bounds.");
-            if (!Finite(Warm) || !Finite(WarmRGB) || !Finite(Cool) || !Finite(CoolRGB))
+            if (!Finite(warm) || !Finite(WarmRGB) || !Finite(cool) || !Finite(CoolRGB))
                 throw new InvalidOperationException("Non-finite arena field input.");
-            if ((count >= 1 && Warm.z <= 0f) || (count >= 2 && Cool.z <= 0f))
+            if ((count >= 1 && warm.z <= 0f) || (count >= 2 && cool.z <= 0f))
                 throw new InvalidOperationException("Active field sources require positive radii.");
+            if (warm.w < 0f || warm.w > 1f || cool.w < 0f || cool.w > 1f)
+                throw new InvalidOperationException("Field intensity must be in [0, 1].");
         }
 
         private static void RequireUsage(GraphicsFormatUsage usage)
@@ -125,7 +165,7 @@ namespace CLAX.Rendering
             if (Matches(_texture))
                 return;
 
-            ValidateInputs(_sourceCount);
+            ValidateInputs(_sourceCount, _warm, _cool);
             Release();
             _kernel = ResolveKernel();
             var descriptor = new RenderTextureDescriptor(Width, Height, Format, GraphicsFormat.None, 1)
@@ -192,9 +232,9 @@ namespace CLAX.Rendering
             cmd.SetComputeIntParam(_shader, HeightId, Height);
             cmd.SetComputeVectorParam(_shader, BoundsId, Domain);
             cmd.SetComputeIntParam(_shader, CountId, _sourceCount);
-            cmd.SetComputeVectorParam(_shader, WarmId, Warm);
+            cmd.SetComputeVectorParam(_shader, WarmId, _warm);
             cmd.SetComputeVectorParam(_shader, WarmRGBId, WarmRGB);
-            cmd.SetComputeVectorParam(_shader, CoolId, Cool);
+            cmd.SetComputeVectorParam(_shader, CoolId, _cool);
             cmd.SetComputeVectorParam(_shader, CoolRGBId, CoolRGB);
             cmd.SetComputeTextureParam(_shader, _kernel, OutputId, _texture, 0);
             cmd.DispatchCompute(_shader, _kernel, GroupsX, GroupsY, 1);
@@ -217,7 +257,7 @@ namespace CLAX.Rendering
                 InvalidateContents();
         }
 
-        private void InvalidateContents()
+        internal void InvalidateContents()
         {
             _pending = null;
             _submitted = null;

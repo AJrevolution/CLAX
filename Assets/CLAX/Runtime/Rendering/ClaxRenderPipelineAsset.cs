@@ -31,6 +31,7 @@ namespace CLAX.Rendering
         [SerializeField] private ComputeShader _animationShader;
         [SerializeField] private bool _enableScriptedPulses = true;
         [SerializeField, Range(-1, 127)] private int _animationTickOverride = -1;
+        internal bool EventLitRequested => !_enableNativeSubpassProof && _storedView == StoredGBufferView.EventLit;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal bool StoredRequested => _storedView != StoredGBufferView.Off;

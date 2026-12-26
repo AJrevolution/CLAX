@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.Rendering;
 
 namespace CLAX.Rendering
 {
@@ -18,28 +20,134 @@ namespace CLAX.Rendering
         private Camera _camera;
         private Preset _activePreset;
         private InputAction _toggleAction;
+        private InputAction _warm;
+        private InputAction _cool;
+        private InputAction _replay;
+        private bool _paused;
+        private bool _unfocused;
+        private bool _waitForRelease;
+        private int _resumeFrame;
+
+        private static bool EventRequested =>
+            GraphicsSettings.currentRenderPipeline is ClaxRenderPipelineAsset asset &&
+            asset.EventLitRequested;
+
+        private bool Suspended => _paused || _unfocused;
 
         private void OnEnable()
         {
             _camera = GetComponent<Camera>();
             ApplyPreset(_initialPreset);
+            _paused = false;
+            _unfocused = !Application.isFocused;
+            _waitForRelease = EventRequested;
+            _resumeFrame = Time.frameCount;
 
-            _toggleAction = new InputAction("Toggle Diagnostic Camera", InputActionType.Button);
-            _toggleAction.AddBinding("<Keyboard>/space");
-            _toggleAction.AddBinding("<Touchscreen>/primaryTouch/press");
-            _toggleAction.performed += OnToggle;
-            _toggleAction.Enable();
+            try
+            {
+                _toggleAction = new InputAction("Toggle Diagnostic Camera", InputActionType.Button);
+                _toggleAction.AddBinding("<Keyboard>/space");
+                _toggleAction.AddBinding("<Touchscreen>/primaryTouch/press");
+                _toggleAction.performed += OnToggle;
+                _toggleAction.Enable();
+
+                if (EventRequested)
+                {
+                    EnableButton(ref _warm, "Warm pulse", "<Keyboard>/q");
+                    EnableButton(ref _cool, "Cool pulse", "<Keyboard>/e");
+                    EnableButton(ref _replay, "Replay pulses", "<Keyboard>/r");
+                }
+            }
+            catch
+            {
+                DisposeActions();
+                throw;
+            }
+        }
+
+        private void EnableButton(ref InputAction action, string name, string path)
+        {
+            action = new InputAction(name, InputActionType.Button, path);
+            action.wantsInitialStateCheck = false;
+            action.performed += OnCommand;
+            action.Enable();
         }
 
         private void OnDisable()
         {
-            if (_toggleAction == null)
+            DisposeActions();
+            ResetOwner(true);
+        }
+
+        private void DisposeActions()
+        {
+            DisposeButton(ref _warm, OnCommand);
+            DisposeButton(ref _cool, OnCommand);
+            DisposeButton(ref _replay, OnCommand);
+            DisposeButton(ref _toggleAction, OnToggle);
+        }
+
+        private static void DisposeButton(ref InputAction action,
+            System.Action<InputAction.CallbackContext> callback)
+        {
+            if (action == null)
                 return;
 
-            _toggleAction.performed -= OnToggle;
-            _toggleAction.Disable();
-            _toggleAction.Dispose();
-            _toggleAction = null;
+            action.performed -= callback;
+            action.Disable();
+            action.Dispose();
+            action = null;
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            bool wasSuspended = Suspended;
+            _paused = paused;
+            HandleSuspension(wasSuspended);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            bool wasSuspended = Suspended;
+            _unfocused = !focused;
+            HandleSuspension(wasSuspended);
+        }
+
+        private void HandleSuspension(bool wasSuspended)
+        {
+            if (wasSuspended == Suspended || !isActiveAndEnabled || !EventRequested)
+                return;
+
+            _waitForRelease = true;
+            _resumeFrame = Time.frameCount;
+            ResetOwner(!Suspended);
+        }
+
+        private void ResetOwner(bool refresh)
+        {
+            if (_camera && RenderPipelineManager.currentPipeline is ClaxRenderPipeline pipeline)
+                pipeline.ResetFieldEvents(_camera, refresh);
+        }
+
+        private void Update()
+        {
+            // Only rearm here. Presses come exclusively from performed callbacks.
+            if (!_waitForRelease || Suspended || Time.frameCount == _resumeFrame)
+                return;
+            if (!Held(_warm) && !Held(_cool) && !Held(_replay) && !Held(_toggleAction))
+                _waitForRelease = false;
+        }
+
+        private static bool Held(InputAction action)
+        {
+            if (action == null)
+                return false;
+
+            var controls = action.controls;
+            for (int i = 0; i < controls.Count; ++i)
+                if (controls[i] is ButtonControl button && button.isPressed)
+                    return true;
+            return false;
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -50,12 +158,69 @@ namespace CLAX.Rendering
             ApplyPreset(overview ? Preset.Overview : Preset.Reference);
 #endif
 
+        private void Queue(FieldCommand command)
+        {
+            if (RenderPipelineManager.currentPipeline is ClaxRenderPipeline pipeline)
+                pipeline.TryQueueFieldEvent(_camera, command);
+        }
+
+        private void OnCommand(InputAction.CallbackContext context)
+        {
+            if (!EventRequested || Suspended || _waitForRelease)
+                return;
+
+            if (context.action == _warm)
+                Queue(FieldCommand.Warm);
+            else if (context.action == _cool)
+                Queue(FieldCommand.Cool);
+            else if (context.action == _replay)
+                Queue(FieldCommand.Replay);
+        }
+
+        internal static bool TryClassify(Vector2 point, int width, int height, out FieldCommand command)
+        {
+            command = FieldCommand.None;
+            if (width <= 0 || height <= 0 ||
+                !(point.x >= 0f && point.x < width && point.y >= 0f && point.y < height))
+                return false;
+
+            float x = point.x / width;
+            float y = point.y / height;
+            if (y < 0.25f)
+                command = x < 1f / 3f ? FieldCommand.Warm :
+                    x < 2f / 3f ? FieldCommand.Replay : FieldCommand.Cool;
+            return true;
+        }
+
         private void OnToggle(InputAction.CallbackContext context)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (ConsumeToggle?.Invoke(context) == true)
                 return;
 #endif
+            if (EventRequested)
+            {
+                if (Suspended || _waitForRelease)
+                    return;
+
+                if (context.control.device is Touchscreen screen)
+                {
+                    var touch = screen.primaryTouch;
+                    if (context.control != touch.press ||
+                        touch.phase.ReadValue() != UnityEngine.InputSystem.TouchPhase.Began)
+                        return;
+
+                    Vector2 point = touch.position.ReadValue();
+                    if (!TryClassify(point, Screen.width, Screen.height, out FieldCommand command))
+                        return;
+                    if (command != FieldCommand.None)
+                    {
+                        Queue(command);
+                        return;
+                    }
+                }
+            }
+
             ApplyPreset(_activePreset == Preset.Reference ? Preset.Overview : Preset.Reference);
         }
 
