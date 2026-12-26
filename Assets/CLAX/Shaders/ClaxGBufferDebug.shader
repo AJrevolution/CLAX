@@ -154,6 +154,61 @@ Shader "CLAX/GBufferDebug"
             }
             ENDHLSL
         }
+
+        Pass
+        {
+            Name "LightMatched"
+            Tags { "LightMode" = "ClaxMatchedLighting" }
+            Cull Off
+            ZTest Always
+            ZWrite Off
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma vertex MatchedVert
+            #pragma fragment MatchedFrag
+            #include "ClaxMatchedLighting.hlsl"
+
+            float4 MatchedVert(uint id : SV_VertexID) : SV_POSITION
+            {
+                float2 uv = float2((id << 1u) & 2u, id & 2u);
+                return float4(uv * 2.0 - 1.0, 0.5, 1.0);
+            }
+
+            float4 MatchedFrag(float4 positionCS : SV_POSITION) : SV_Target
+            {
+                return ClaxLightTexel((int2)floor(positionCS.xy));
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "PresentMatched"
+            Tags { "LightMode" = "ClaxMatchedPresent" }
+            Cull Off
+            ZTest Always
+            ZWrite Off
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma vertex Vert
+            #pragma fragment PresentMatchedFrag
+            #include "ClaxDeferredCommon.hlsl"
+
+            Texture2D<float4> _ClaxMatchedLit;
+
+            float4 PresentMatchedFrag(Interpolators input) : SV_Target
+            {
+                int2 address = ClaxMapRow(ClaxScreenPixel(input.topUV));
+                return float4(_ClaxMatchedLit.Load(int3(address, 0)).rgb, 1);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }

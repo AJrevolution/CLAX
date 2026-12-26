@@ -10,6 +10,7 @@ namespace CLAX.Rendering
         [SerializeField] private Material _nativeSubpassMaterial;
         [SerializeField] private StoredGBufferView _storedView = StoredGBufferView.Off;
         [SerializeField] private Material _gbufferDebugMaterial;
+        [SerializeField] private ComputeShader _deferredLightingShader;
 
         [Header("GPU Instances")]
         [SerializeField] private bool _enableGpuInstances;
@@ -110,7 +111,7 @@ namespace CLAX.Rendering
                 _enableInstanceCulling, _instanceCullingShader,
                 _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride,
                 _pulseClip, _animationShader, _enableScriptedPulses,
-                _storedView, _gbufferDebugMaterial);
+                _storedView, _gbufferDebugMaterial, _deferredLightingShader);
         }
     }
 }

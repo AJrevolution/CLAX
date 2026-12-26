@@ -40,7 +40,7 @@ namespace CLAX.Rendering
             bool enableInstanceCulling, ComputeShader instanceCullingShader,
             bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
             RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses,
-            StoredGBufferView storedView, Material debugMaterial)
+            StoredGBufferView storedView, Material debugMaterial, ComputeShader deferredLightingShader)
         {
             bool deferred = storedView != StoredGBufferView.Off;
             _diagnosticRequested = deferred || enableNativeSubpassProof;
@@ -51,7 +51,7 @@ namespace CLAX.Rendering
             else if (storedView == StoredGBufferView.NativeLit)
                 _nativeLighting = new NativeDeferredLighting(debugMaterial, instanceCount);
             else if (deferred)
-                _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount);
+                _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount, deferredLightingShader);
 
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(

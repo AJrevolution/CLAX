@@ -16,45 +16,69 @@ namespace CLAX.Rendering
         SurfaceClass = 5,
         Lit = 6,
         NativeLit = 7,
-        CompactLit = 8
+        CompactLit = 8,
+        MatchedFragment = 9,
+        ComputeLit = 10
     }
 
     internal sealed class StoredGBuffer : IDisposable
     {
         private const string Prefix = "[CLAX][Stored]";
+        private const string KernelName = "LightDeferred";
+        private const string PresentName = "PresentMatched";
+        private const int GroupSize = 8;
         private const GraphicsFormat SurfaceFormat = GraphicsFormat.R8G8B8A8_UNorm;
         private const GraphicsFormat CompactNormalFormat = GraphicsFormat.R8G8_UNorm;
-        private readonly GraphicsFormat _normalFormat;
-        private readonly GlobalKeyword _octKeyword;
+
         private static readonly int G0 = Shader.PropertyToID("_ClaxG0");
         private static readonly int G1 = Shader.PropertyToID("_ClaxG1");
         private static readonly int Depth = Shader.PropertyToID("_ClaxDepth");
-        private readonly DeferredFrame _frame = new DeferredFrame();
+        private static readonly int LightingOutput = Shader.PropertyToID("_ClaxLightingOutput");
+        private static readonly int MatchedLit = Shader.PropertyToID("_ClaxMatchedLit");
 
+        private readonly DeferredFrame _frame = new DeferredFrame();
         private readonly StoredGBufferView _view;
+        private readonly GraphicsFormat _normalFormat;
+        private readonly GlobalKeyword _octKeyword;
         private readonly Material _debug;
+        private readonly ComputeShader _lighting;
         private readonly int _count;
+
         private Targets _targets;
         private int _consumerPass;
-        private bool _unsupportedProjection;
+        private int _presentPass;
+        private int _kernel;
         private int _width;
         private int _height;
+        private int _mask;
         private UnityEngine.SceneManagement.Scene _scene;
+        private bool _unsupportedProjection;
+        private bool _invalidSampling;
         private bool _failed;
         private bool _reported;
 
-        private bool IsLit => _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
-        private string ConsumerName => IsLit ? "LightStored" : "DisplayStored";
-        private string ConsumerTag => IsLit ? "ClaxStoredLighting" : "ClaxGBufferDebug";
-        private string ConsumerSample => IsLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
+        private bool IsCompute => _view == StoredGBufferView.ComputeLit;
+        private bool IsMatched => IsCompute || _view == StoredGBufferView.MatchedFragment;
+        private bool IsDirectLit => _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
+        private bool IsLit => IsDirectLit || IsMatched;
+        private int GroupsX => (_width + GroupSize - 1) / GroupSize;
+        private int GroupsY => (_height + GroupSize - 1) / GroupSize;
 
-        internal StoredGBuffer(StoredGBufferView view, Material debug, int count)
+        private string ConsumerName => _view switch
+        {
+            StoredGBufferView.ComputeLit => KernelName,
+            StoredGBufferView.MatchedFragment => "LightMatched",
+            _ => IsDirectLit ? "LightStored" : "DisplayStored"
+        };
+
+        internal StoredGBuffer(StoredGBufferView view, Material debug, int count, ComputeShader lighting)
         {
             _view = view;
             _normalFormat = view == StoredGBufferView.CompactLit ? CompactNormalFormat : SurfaceFormat;
             _octKeyword = GlobalKeyword.Create("CLAX_G1_OCT8");
             _debug = debug;
             _count = count;
+            _lighting = lighting;
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
 #endif
@@ -65,7 +89,7 @@ namespace CLAX.Rendering
             if (IsLit && !DeferredFrame.SupportsProjection(camera))
             {
                 if (!_unsupportedProjection)
-                    Debug.LogWarning($"{Prefix} SKIPPED; Lit requires a non-oblique perspective camera. Using forward path.");
+                    Debug.LogWarning($"{Prefix} SKIPPED; View={_view}; Non-oblique perspective required. Using forward path.");
                 _unsupportedProjection = true;
                 _reported = false;
                 return false;
@@ -75,7 +99,7 @@ namespace CLAX.Rendering
             if (!TryPrepareTargets(camera, agents))
                 return false;
 
-            _frame.Prepare(camera, culling, _view, _targets.Properties);
+            _frame.Prepare(camera, culling, _view, _targets.Properties, _targets.Presentation);
             return true;
         }
 
@@ -84,51 +108,59 @@ namespace CLAX.Rendering
             int width = camera.pixelWidth;
             int height = camera.pixelHeight;
             var scene = camera.gameObject.scene;
-            if (_width == width && _height == height && _scene == scene)
+            bool invalidSampling = camera.allowDynamicResolution ||
+                                   (camera.allowMSAA && QualitySettings.antiAliasing > 1);
+            if (_width == width && _height == height && _scene == scene &&
+                _mask == camera.cullingMask && _invalidSampling == invalidSampling)
             {
                 if (_failed)
                     return false;
-                if (_targets != null && _targets.Valid(width, height, _normalFormat))
+                if (_targets != null && _targets.Valid(width, height, _normalFormat, IsMatched))
                     return true;
             }
 
             _width = width;
             _height = height;
             _scene = scene;
+            _mask = camera.cullingMask;
+            _invalidSampling = invalidSampling;
             _reported = false;
             _failed = false;
             try
             {
                 bool standard = (int)_view >= (int)StoredGBufferView.OverviewGrid &&
                                 (int)_view <= (int)StoredGBufferView.Lit;
-                if (!standard && _view != StoredGBufferView.CompactLit)
+                if (!standard && _view != StoredGBufferView.CompactLit && !IsMatched)
                     return Reject("Invalid stored view.");
+                if (IsMatched && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan)
+                    return Reject("Matched lighting requires Vulkan.");
                 if (SystemInfo.supportedRenderTargetCount < 2)
                     return Reject("Two simultaneous color targets required.");
                 if (!Supports(SurfaceFormat))
                     return Reject($"G0 requires Render and Sample support for {SurfaceFormat}.");
                 if (!Supports(_normalFormat))
                     return Reject($"G1 requires Render and Sample support for {_normalFormat}.");
+                if (IsMatched && !SystemInfo.IsFormatSupported(SurfaceFormat, GraphicsFormatUsage.LoadStore))
+                    return Reject($"Matched output requires LoadStore support for {SurfaceFormat}.");
                 if (width > SystemInfo.maxTextureSize || height > SystemInfo.maxTextureSize ||
                     (_view == StoredGBufferView.OverviewGrid && (width < 2 || height < 2)))
                     return Reject("Unsupported viewport extent.");
                 if (QualitySettings.activeColorSpace != ColorSpace.Linear)
                     return Reject("Linear color space required.");
-                if (camera.allowDynamicResolution || (camera.allowMSAA && QualitySettings.antiAliasing > 1))
+                if (invalidSampling)
                     return Reject("Use a single-sample camera without dynamic resolution.");
                 if (!_debug || !_debug.shader || !_debug.shader.isSupported ||
                     _debug.shader.name != "CLAX/GBufferDebug")
                     return Reject("Assign the supported CLAX/GBufferDebug material.");
-                _consumerPass = _debug.FindPass(ConsumerName);
-                if (_consumerPass < 0 || !_debug.GetShaderPassEnabled(ConsumerTag))
-                    return Reject($"{ConsumerName} pass unavailable.");
+                if (!ResolvePrograms())
+                    return false;
                 if (!DeferredFrame.GeometryReady(camera, _count, agents, out string reason))
                     return Reject(reason);
 
                 var next = new Targets();
                 try
                 {
-                    next.Create(width, height, _normalFormat);
+                    next.Create(width, height, _normalFormat, IsMatched);
                 }
                 catch
                 {
@@ -145,7 +177,41 @@ namespace CLAX.Rendering
             {
                 return Reject($"{error.GetType().Name}: {error.Message}");
             }
-        }        
+        }
+
+        private bool ResolvePrograms()
+        {
+            if (IsMatched)
+            {
+                _presentPass = _debug.FindPass(PresentName);
+                if (_presentPass < 0 || !_debug.GetShaderPassEnabled("ClaxMatchedPresent"))
+                    return Reject($"{PresentName} pass unavailable.");
+            }
+
+            if (!IsCompute)
+            {
+                string tag = IsMatched ? "ClaxMatchedLighting" :
+                    IsDirectLit ? "ClaxStoredLighting" : "ClaxGBufferDebug";
+                _consumerPass = _debug.FindPass(ConsumerName);
+                if (_consumerPass < 0 || !_debug.GetShaderPassEnabled(tag))
+                    return Reject($"{ConsumerName} pass unavailable.");
+                return true;
+            }
+
+            if (!SystemInfo.supportsComputeShaders)
+                return Reject("Compute shaders unavailable.");
+            if (!_lighting)
+                return Reject("Assign DeferredLighting.compute.");
+            if (!_lighting.HasKernel(KernelName))
+                return Reject($"{KernelName} kernel missing.");
+            _kernel = _lighting.FindKernel(KernelName);
+            if (_kernel < 0 || !_lighting.IsSupported(_kernel))
+                return Reject($"{KernelName} kernel unsupported.");
+            _lighting.GetKernelThreadGroupSizes(_kernel, out uint x, out uint y, out uint z);
+            if (x != GroupSize || y != GroupSize || z != 1)
+                return Reject($"{KernelName} requires 8x8x1 threads, got {x}x{y}x{z}.");
+            return true;
+        }
 
         private static bool Supports(GraphicsFormat format) =>
             SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render) &&
@@ -175,13 +241,58 @@ namespace CLAX.Rendering
         {
             cmd.SetGlobalMatrix(DeferredFrame.VP, Matrix4x4.identity);
             cmd.EndSample("CLAX Stored Geometry");
-            cmd.BeginSample(ConsumerSample);
-            cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
-            cmd.SetViewport(camera.pixelRect);
+
+            if (IsMatched)
+            {
+                if (IsCompute)
+                    DispatchLighting(cmd);
+                else
+                    DrawMatchedLighting(cmd);
+
+                cmd.BeginSample("CLAX Matched Present");
+                DrawToCamera(cmd, camera, _presentPass, _targets.Presentation);
+                cmd.EndSample("CLAX Matched Present");
+            }
+            else
+            {
+                string sample = IsDirectLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
+                cmd.BeginSample(sample);
+                DrawToCamera(cmd, camera, _consumerPass, _targets.Properties);
+                cmd.EndSample(sample);
+            }
+
+            cmd.SetKeyword(_octKeyword, false);
+        }
+
+        private void DrawMatchedLighting(CommandBuffer cmd)
+        {
+            cmd.BeginSample("CLAX Matched Fragment");
+            cmd.SetRenderTarget(_targets.L, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+            cmd.SetViewport(new Rect(0, 0, _width, _height));
             cmd.DrawProcedural(Matrix4x4.identity, _debug, _consumerPass,
                 MeshTopology.Triangles, 3, 1, _targets.Properties);
-            cmd.SetKeyword(_octKeyword, false);
-            cmd.EndSample(ConsumerSample);
+            cmd.EndSample("CLAX Matched Fragment");
+        }
+
+        private void DispatchLighting(CommandBuffer cmd)
+        {
+            cmd.BeginSample("CLAX Compute Lighting");
+            // Detach both colors and depth before binding them for compute reads.
+            cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+            _frame.BindCompute(cmd, _lighting);
+            cmd.SetComputeTextureParam(_lighting, _kernel, G0, _targets.Surface);
+            cmd.SetComputeTextureParam(_lighting, _kernel, G1, _targets.Normal);
+            cmd.SetComputeTextureParam(_lighting, _kernel, Depth, _targets.D, 0, RenderTextureSubElement.Depth);
+            cmd.SetComputeTextureParam(_lighting, _kernel, LightingOutput, _targets.L, 0);
+            cmd.DispatchCompute(_lighting, _kernel, GroupsX, GroupsY, 1);
+            cmd.EndSample("CLAX Compute Lighting");
+        }
+
+        private void DrawToCamera(CommandBuffer cmd, Camera camera, int pass, MaterialPropertyBlock block)
+        {
+            cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+            cmd.SetViewport(camera.pixelRect);
+            cmd.DrawProcedural(Matrix4x4.identity, _debug, pass, MeshTopology.Triangles, 3, 1, block);
         }
 
         internal void ReportSubmitted(string pass)
@@ -190,6 +301,15 @@ namespace CLAX.Rendering
                 return;
 
             string lights = IsLit ? _frame.DescribeLights(Prefix) : string.Empty;
+            string output = string.Empty;
+            if (IsMatched)
+            {
+                RenderTexture lit = _targets.L;
+                string groups = IsCompute ? $"{GroupsX}x{GroupsY}x1" : "None";
+                output = $"; L={lit.name}/{lit.graphicsFormat}; LSize={lit.width}x{lit.height}; " +
+                    $"LSamples={lit.antiAliasing}; LSRGB={lit.sRGB}; RandomWrite={lit.enableRandomWrite}; " +
+                    $"Present={PresentName}; Groups={groups}";
+            }
             _reported = true;
             Debug.Log($"{Prefix} Submitted; Path=Stored; View={_view}; API={SystemInfo.graphicsDeviceType}; " +
                 $"Size={_width}x{_height}; Samples={_targets.D.antiAliasing}; " +
@@ -197,7 +317,7 @@ namespace CLAX.Rendering
                 $"G1={_targets.Normal.name}/{_targets.Normal.graphicsFormat}; " +
                 $"D={_targets.D.name}/{_targets.D.depthStencilFormat}; " +
                 $"DepthChoice={_targets.DepthChoice}; ReversedZ={SystemInfo.usesReversedZBuffer}; " +
-                $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{lights}");
+                $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{output}{lights}");
         }
 
         private void Release()
@@ -232,14 +352,16 @@ namespace CLAX.Rendering
         private sealed class Targets : IDisposable
         {
             internal readonly MaterialPropertyBlock Properties = new MaterialPropertyBlock();
+            internal MaterialPropertyBlock Presentation;
             internal RenderTargetBinding Binding;
             internal RenderTexture Surface;
             internal RenderTexture Normal;
             internal RenderTexture D;
+            internal RenderTexture L;
             internal string DepthChoice;
             private GraphicsFormat _depthFormat;
 
-            internal void Create(int width, int height, GraphicsFormat normalFormat)
+            internal void Create(int width, int height, GraphicsFormat normalFormat, bool matched)
             {
                 Surface = Allocate("CLAX G0", width, height, SurfaceFormat, GraphicsFormat.None);
                 string normalName = normalFormat == CompactNormalFormat ? "CLAX G1 Oct8" : "CLAX G1";
@@ -253,7 +375,14 @@ namespace CLAX.Rendering
                     DepthChoice = $"D24S8 fallback (D32: {preferredError})";
                 }
 
-                if (!Valid(width, height, normalFormat))
+                if (matched)
+                {
+                    L = CreateLightingTarget(width, height);
+                    Presentation = new MaterialPropertyBlock();
+                    Presentation.SetTexture(MatchedLit, L);
+                }
+
+                if (!Valid(width, height, normalFormat, matched))
                     throw new InvalidOperationException("Incomplete stored targets.");
 
                 Binding = new RenderTargetBinding(
@@ -266,6 +395,49 @@ namespace CLAX.Rendering
                 Properties.SetTexture(Depth, D, RenderTextureSubElement.Depth);
             }
 
+            private static RenderTexture CreateLightingTarget(int width, int height)
+            {
+                var descriptor = new RenderTextureDescriptor(width, height, SurfaceFormat, GraphicsFormat.None, 1)
+                {
+                    dimension = TextureDimension.Tex2D,
+                    volumeDepth = 1,
+                    msaaSamples = 1,
+                    sRGB = false,
+                    shadowSamplingMode = ShadowSamplingMode.None,
+                    useMipMap = false,
+                    autoGenerateMips = false,
+                    enableRandomWrite = true,
+                    useDynamicScale = false,
+                    memoryless = RenderTextureMemoryless.None
+                };
+                var target = new RenderTexture(descriptor);
+                try
+                {
+                    target.name = "CLAX Matched Lit";
+                    target.hideFlags = HideFlags.HideAndDontSave;
+                    target.filterMode = FilterMode.Point;
+                    target.wrapMode = TextureWrapMode.Clamp;
+                    if (!target.Create() || !MatchesLighting(target, width, height))
+                        throw new InvalidOperationException($"Matched output requires linear {SurfaceFormat} " +
+                            $"with random write. Got {target.graphicsFormat}/{target.depthStencilFormat}, " +
+                            $"{target.width}x{target.height}, samples={target.antiAliasing}, " +
+                            $"sRGB={target.sRGB}, randomWrite={target.enableRandomWrite}.");
+                    return target;
+                }
+                catch
+                {
+                    DestroyTarget(target);
+                    throw;
+                }
+            }
+
+            private static bool MatchesLighting(RenderTexture rt, int width, int height) =>
+                rt && rt.IsCreated() && rt.width == width && rt.height == height &&
+                rt.graphicsFormat == SurfaceFormat && rt.depthStencilFormat == GraphicsFormat.None &&
+                !rt.sRGB && rt.antiAliasing == 1 && rt.dimension == TextureDimension.Tex2D &&
+                rt.volumeDepth == 1 && !rt.useMipMap && rt.mipmapCount == 1 && !rt.autoGenerateMips &&
+                rt.enableRandomWrite && !rt.useDynamicScale && rt.memorylessMode == RenderTextureMemoryless.None &&
+                rt.filterMode == FilterMode.Point && rt.wrapMode == TextureWrapMode.Clamp;
 
             private bool TryDepth(GraphicsFormat format, int width, int height, out string reason)
             {
@@ -326,10 +498,12 @@ namespace CLAX.Rendering
                 }
             }
 
-            internal bool Valid(int width, int height, GraphicsFormat normalFormat) =>
+            internal bool Valid(int width, int height, GraphicsFormat normalFormat, bool matched) =>
                 Matches(Surface, width, height, SurfaceFormat, GraphicsFormat.None) &&
                 Matches(Normal, width, height, normalFormat, GraphicsFormat.None) &&
-                Matches(D, width, height, GraphicsFormat.None, _depthFormat);
+                Matches(D, width, height, GraphicsFormat.None, _depthFormat) &&
+                (matched ? Presentation != null && MatchesLighting(L, width, height) :
+                    Presentation == null && L == null);
 
             private static bool Matches(RenderTexture rt, int w, int h,
                 GraphicsFormat color, GraphicsFormat depth) =>
@@ -353,11 +527,14 @@ namespace CLAX.Rendering
             public void Dispose()
             {
                 Properties.Clear();
+                Presentation?.Clear();
+                Presentation = null;
                 Binding = default;
                 DestroyTarget(Surface);
                 DestroyTarget(Normal);
                 DestroyTarget(D);
-                Surface = Normal = D = null;
+                DestroyTarget(L);
+                Surface = Normal = D = L = null;
             }
         }
     }

@@ -15,6 +15,13 @@ namespace CLAX.Rendering
         private static readonly int SunRGB = Shader.PropertyToID("_ClaxSunRGB");
         private static readonly int PointPositionRadius = Shader.PropertyToID("_ClaxPointPositionRadius");
         private static readonly int PointRGB = Shader.PropertyToID("_ClaxPointRGB");
+        private static readonly int Planes = Shader.PropertyToID("_ClaxPlanes");
+
+        private Vector4 _display;
+        private Vector4 _depthRows;
+        private Vector4 _planes;
+        private Matrix4x4 _clipToView;
+        private Matrix4x4 _viewToWorld;
 
         private static class ArenaPoint
         {
@@ -90,30 +97,52 @@ namespace CLAX.Rendering
         }
 
         internal void Prepare(Camera camera, CullingResults culling, StoredGBufferView view,
-            MaterialPropertyBlock block, MaterialPropertyBlock presentation = null)
+    MaterialPropertyBlock block, MaterialPropertyBlock presentation = null)
         {
             Matrix4x4 logical = camera.projectionMatrix;
-            Matrix4x4 inverse = logical.inverse;
             Matrix4x4 gpu = GL.GetGPUProjectionMatrix(logical, true);
             GeometryVP = gpu * camera.worldToCameraMatrix;
 
             bool rowZeroTop = SystemInfo.graphicsUVStartsAtTop == (gpu.m11 * logical.m11 > 0f);
-            var display = new Vector4(camera.pixelWidth, camera.pixelHeight, (int)view, rowZeroTop ? 1f : 0f);
-            block.SetVector(Display, display);
-            block.SetVector(DepthRows, new Vector4(gpu.m22, gpu.m23, gpu.m32, gpu.m33));
-            block.SetMatrix(ClipToView, inverse);
+            _display = new Vector4(camera.pixelWidth, camera.pixelHeight, (int)view, rowZeroTop ? 1f : 0f);
+            _depthRows = new Vector4(gpu.m22, gpu.m23, gpu.m32, gpu.m33);
+            _clipToView = logical.inverse;
             if (presentation != null)
             {
-                presentation.SetVector(Display, display);
-                presentation.SetMatrix(ClipToView, inverse);
+                presentation.SetVector(Display, _display);
+                presentation.SetMatrix(ClipToView, _clipToView);
             }
 
-            if (view == StoredGBufferView.Lit || view == StoredGBufferView.NativeLit ||
-                view == StoredGBufferView.CompactLit)
-                SetLighting(camera, culling, block);
+            bool compute = view == StoredGBufferView.ComputeLit;
+            if (!compute)
+            {
+                block.SetVector(Display, _display);
+                block.SetVector(DepthRows, _depthRows);
+                block.SetMatrix(ClipToView, _clipToView);
+            }
+
+            if (view != StoredGBufferView.Lit && view != StoredGBufferView.NativeLit &&
+                view != StoredGBufferView.CompactLit && view != StoredGBufferView.MatchedFragment &&
+                !compute)
+                return;
+
+            _planes = new Vector4(camera.nearClipPlane, camera.farClipPlane, 0f, 0f);
+            _viewToWorld = camera.cameraToWorldMatrix;
+            SelectSun(culling);
+            if (compute)
+                return;
+
+            if (view == StoredGBufferView.MatchedFragment)
+                block.SetVector(Planes, _planes);
+            block.SetMatrix(ViewToWorld, _viewToWorld);
+            block.SetVector(CameraWS, _viewToWorld.GetColumn(3));
+            block.SetVector(SunDirection, _sunDirection);
+            block.SetVector(SunRGB, _sunRGB);
+            block.SetVector(PointPositionRadius, ArenaPoint.PositionRadius);
+            block.SetVector(PointRGB, ArenaPoint.RGB);
         }
 
-        private void SetLighting(Camera camera, CullingResults culling, MaterialPropertyBlock block)
+        private void SelectSun(CullingResults culling)
         {
             _sunDirection = Vector4.zero;
             _sunRGB = Vector4.zero;
@@ -136,14 +165,20 @@ namespace CLAX.Rendering
                 }
                 break;
             }
+        }
 
-            Matrix4x4 viewToWorld = camera.cameraToWorldMatrix;
-            block.SetMatrix(ViewToWorld, viewToWorld);
-            block.SetVector(CameraWS, viewToWorld.GetColumn(3));
-            block.SetVector(SunDirection, _sunDirection);
-            block.SetVector(SunRGB, _sunRGB);
-            block.SetVector(PointPositionRadius, ArenaPoint.PositionRadius);
-            block.SetVector(PointRGB, ArenaPoint.RGB);
+        internal void BindCompute(CommandBuffer cmd, ComputeShader shader)
+        {
+            cmd.SetComputeVectorParam(shader, Display, _display);
+            cmd.SetComputeVectorParam(shader, DepthRows, _depthRows);
+            cmd.SetComputeVectorParam(shader, Planes, _planes);
+            cmd.SetComputeMatrixParam(shader, ClipToView, _clipToView);
+            cmd.SetComputeMatrixParam(shader, ViewToWorld, _viewToWorld);
+            cmd.SetComputeVectorParam(shader, CameraWS, _viewToWorld.GetColumn(3));
+            cmd.SetComputeVectorParam(shader, SunDirection, _sunDirection);
+            cmd.SetComputeVectorParam(shader, SunRGB, _sunRGB);
+            cmd.SetComputeVectorParam(shader, PointPositionRadius, ArenaPoint.PositionRadius);
+            cmd.SetComputeVectorParam(shader, PointRGB, ArenaPoint.RGB);
         }
 
         internal string DescribeLights(string prefix)

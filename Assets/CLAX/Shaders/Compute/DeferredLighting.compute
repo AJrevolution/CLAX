@@ -1,0 +1,15 @@
+#pragma kernel LightDeferred
+#pragma only_renderers vulkan
+
+#include "../ClaxMatchedLighting.hlsl"
+
+RWTexture2D<unorm float4> _ClaxLightingOutput;
+
+[numthreads(8, 8, 1)]
+void LightDeferred(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2) _ClaxDisplay.xy))
+        return;
+
+    _ClaxLightingOutput[id.xy] = ClaxLightTexel((int2) id.xy);
+}
