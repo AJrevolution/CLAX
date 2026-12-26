@@ -40,7 +40,8 @@ namespace CLAX.Rendering
             bool enableInstanceCulling, ComputeShader instanceCullingShader,
             bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
             RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses,
-            StoredGBufferView storedView, Material debugMaterial, ComputeShader deferredLightingShader)
+            StoredGBufferView storedView, Material debugMaterial, ComputeShader deferredLightingShader,
+            ComputeShader arenaFieldShader)
         {
             bool deferred = storedView != StoredGBufferView.Off;
             _diagnosticRequested = deferred || enableNativeSubpassProof;
@@ -51,7 +52,8 @@ namespace CLAX.Rendering
             else if (storedView == StoredGBufferView.NativeLit)
                 _nativeLighting = new NativeDeferredLighting(debugMaterial, instanceCount);
             else if (deferred)
-                _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount, deferredLightingShader);
+                _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount, deferredLightingShader,
+                storedView == StoredGBufferView.FieldLit ? arenaFieldShader : null);
 
             if (enableGpuInstances && instanceCount != 0)
                 _gpuInstances = new GpuInstanceRenderer(
@@ -231,6 +233,7 @@ namespace CLAX.Rendering
                 if (camera.cameraType == CameraType.Game)
                     _renderFailure ??= _gpuInstances?.BenchmarkFailure ?? error.Message;
 #endif
+                _stored?.AbortSubmission();
                 if (executingInstances)
                     _gpuInstances.InvalidateSubmission();
                 _commands.Clear();

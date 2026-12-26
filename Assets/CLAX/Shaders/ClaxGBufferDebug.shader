@@ -209,6 +209,38 @@ Shader "CLAX/GBufferDebug"
             }
             ENDHLSL
         }
+        
+        Pass
+        {
+            Name "LightFieldStored"
+            Tags { "LightMode" = "ClaxFieldLighting" }
+            Cull Off
+            ZTest Always
+            ZWrite Off
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma vertex Vert
+            #pragma fragment FieldLitFrag
+            #define CLAX_ARENA_FIELD 1
+            #include "ClaxStoredInput.hlsl"
+
+            float4 FieldLitFrag(Interpolators input) : SV_Target
+            {
+                int mode;
+                int2 pixel = LogicalPixel(input.topUV, mode);
+                StoredPixel data;
+                if (!ReadStored(pixel, data))
+                    return float4(1, 0, 1, 1);
+                if (data.code == 0u)
+                    return float4(0, 0, 0, 1);
+
+                return ClaxShade(pixel, data.surface, data.eyeZ);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }

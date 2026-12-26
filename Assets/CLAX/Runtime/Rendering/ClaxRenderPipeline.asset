@@ -14,9 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CLAX.Rendering.ClaxRenderPipelineAsset
   _enableNativeSubpassProof: 0
   _nativeSubpassMaterial: {fileID: 2100000, guid: 57320872b83bd4742a2f06b25eb45713, type: 2}
-  _storedView: 0
+  _storedView: 11
   _gbufferDebugMaterial: {fileID: 2100000, guid: c50ecca9be2c7e047ab6ab27592c1e77, type: 2}
   _deferredLightingShader: {fileID: 7200000, guid: bb45e0c52519f1a48a7f49aa01e6e9b3, type: 3}
+  _arenaFieldShader: {fileID: 7200000, guid: bf79078caa63d78428efad4f4c63a78d, type: 3}
   _enableGpuInstances: 1
   _useIndirectInstances: 1
   _enableInstanceMotion: 0

@@ -97,7 +97,7 @@ namespace CLAX.Rendering
         }
 
         internal void Prepare(Camera camera, CullingResults culling, StoredGBufferView view,
-    MaterialPropertyBlock block, MaterialPropertyBlock presentation = null)
+            MaterialPropertyBlock block, MaterialPropertyBlock presentation = null)
         {
             Matrix4x4 logical = camera.projectionMatrix;
             Matrix4x4 gpu = GL.GetGPUProjectionMatrix(logical, true);
@@ -123,7 +123,7 @@ namespace CLAX.Rendering
 
             if (view != StoredGBufferView.Lit && view != StoredGBufferView.NativeLit &&
                 view != StoredGBufferView.CompactLit && view != StoredGBufferView.MatchedFragment &&
-                !compute)
+                view != StoredGBufferView.FieldLit && !compute)
                 return;
 
             _planes = new Vector4(camera.nearClipPlane, camera.farClipPlane, 0f, 0f);

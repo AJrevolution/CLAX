@@ -1,0 +1,39 @@
+#pragma kernel BuildArenaField
+#pragma only_renderers vulkan
+
+RWTexture2D<unorm float4> _ClaxFieldOutput;
+
+int _ClaxFieldWidth;
+int _ClaxFieldHeight;
+float4 _ClaxFieldBounds;
+int _ClaxSourceCount;
+float4 _ClaxWarmSource;
+float4 _ClaxWarmRGB;
+float4 _ClaxCoolSource;
+float4 _ClaxCoolRGB;
+
+float3 FieldContribution(float2 worldXZ, float4 source, float3 rgb)
+{
+    float2 d = worldXZ - source.xy;
+    float falloff = saturate(1.0 - dot(d, d) / (source.z * source.z));
+    return rgb * source.w * falloff * falloff;
+}
+
+[numthreads(8, 8, 1)]
+void BuildArenaField(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size = uint2(_ClaxFieldWidth, _ClaxFieldHeight);
+    if (any(id.xy >= size))
+        return;
+
+    float2 uv = (float2(id.xy) + 0.5) / float2(size);
+    float2 worldXZ = _ClaxFieldBounds.xy + uv * _ClaxFieldBounds.zw;
+
+    float3 sumRGB = 0.0;
+    if (_ClaxSourceCount >= 1)
+        sumRGB += FieldContribution(worldXZ, _ClaxWarmSource, _ClaxWarmRGB.rgb);
+    if (_ClaxSourceCount >= 2)
+        sumRGB += FieldContribution(worldXZ, _ClaxCoolSource, _ClaxCoolRGB.rgb);
+
+    _ClaxFieldOutput[id.xy] = float4(saturate(sumRGB), 1.0);
+}

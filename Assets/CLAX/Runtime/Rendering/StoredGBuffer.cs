@@ -18,7 +18,8 @@ namespace CLAX.Rendering
         NativeLit = 7,
         CompactLit = 8,
         MatchedFragment = 9,
-        ComputeLit = 10
+        ComputeLit = 10,
+        FieldLit = 11
     }
 
     internal sealed class StoredGBuffer : IDisposable
@@ -42,6 +43,7 @@ namespace CLAX.Rendering
         private readonly GlobalKeyword _octKeyword;
         private readonly Material _debug;
         private readonly ComputeShader _lighting;
+        private readonly ArenaLightingField _field;
         private readonly int _count;
 
         private Targets _targets;
@@ -59,19 +61,22 @@ namespace CLAX.Rendering
 
         private bool IsCompute => _view == StoredGBufferView.ComputeLit;
         private bool IsMatched => IsCompute || _view == StoredGBufferView.MatchedFragment;
-        private bool IsDirectLit => _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
+        private bool IsField => _view == StoredGBufferView.FieldLit;
+        private bool IsDirectLit => IsField || _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
         private bool IsLit => IsDirectLit || IsMatched;
         private int GroupsX => (_width + GroupSize - 1) / GroupSize;
         private int GroupsY => (_height + GroupSize - 1) / GroupSize;
 
         private string ConsumerName => _view switch
         {
+            StoredGBufferView.FieldLit => "LightFieldStored",
             StoredGBufferView.ComputeLit => KernelName,
             StoredGBufferView.MatchedFragment => "LightMatched",
             _ => IsDirectLit ? "LightStored" : "DisplayStored"
         };
 
-        internal StoredGBuffer(StoredGBufferView view, Material debug, int count, ComputeShader lighting)
+        internal StoredGBuffer(StoredGBufferView view, Material debug, int count,
+                                ComputeShader lighting, ComputeShader arenaFieldShader)
         {
             _view = view;
             _normalFormat = view == StoredGBufferView.CompactLit ? CompactNormalFormat : SurfaceFormat;
@@ -79,6 +84,8 @@ namespace CLAX.Rendering
             _debug = debug;
             _count = count;
             _lighting = lighting;
+            if (IsField)
+                _field = new ArenaLightingField(arenaFieldShader);
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
 #endif
@@ -98,6 +105,19 @@ namespace CLAX.Rendering
             _unsupportedProjection = false;
             if (!TryPrepareTargets(camera, agents))
                 return false;
+
+            if (_field != null)
+            {
+                try
+                {
+                    _field.Prepare();
+                    _field.Bind(_targets.Properties);
+                }
+                catch (Exception error)
+                {
+                    return Reject(error.Message);
+                }
+            }
 
             _frame.Prepare(camera, culling, _view, _targets.Properties, _targets.Presentation);
             return true;
@@ -130,10 +150,10 @@ namespace CLAX.Rendering
             {
                 bool standard = (int)_view >= (int)StoredGBufferView.OverviewGrid &&
                                 (int)_view <= (int)StoredGBufferView.Lit;
-                if (!standard && _view != StoredGBufferView.CompactLit && !IsMatched)
+                if (!standard && _view != StoredGBufferView.CompactLit && !IsMatched && !IsField)
                     return Reject("Invalid stored view.");
-                if (IsMatched && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan)
-                    return Reject("Matched lighting requires Vulkan.");
+                if ((IsMatched || IsField) && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan)
+                    return Reject(IsField ? "Arena field requires Vulkan." : "Matched lighting requires Vulkan.");
                 if (SystemInfo.supportedRenderTargetCount < 2)
                     return Reject("Two simultaneous color targets required.");
                 if (!Supports(SurfaceFormat))
@@ -190,7 +210,8 @@ namespace CLAX.Rendering
 
             if (!IsCompute)
             {
-                string tag = IsMatched ? "ClaxMatchedLighting" :
+                string tag = IsField ? "ClaxFieldLighting" :
+                    IsMatched ? "ClaxMatchedLighting" :
                     IsDirectLit ? "ClaxStoredLighting" : "ClaxGBufferDebug";
                 _consumerPass = _debug.FindPass(ConsumerName);
                 if (_consumerPass < 0 || !_debug.GetShaderPassEnabled(tag))
@@ -229,6 +250,7 @@ namespace CLAX.Rendering
 
         internal void BeginGeometry(CommandBuffer cmd)
         {
+            _field?.RecordIfNeeded(cmd);
             cmd.BeginSample("CLAX Stored Geometry");
             cmd.SetKeyword(_octKeyword, _normalFormat == CompactNormalFormat);
             cmd.SetRenderTarget(_targets.Binding);
@@ -255,7 +277,8 @@ namespace CLAX.Rendering
             }
             else
             {
-                string sample = IsDirectLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
+                string sample = IsField ? "CLAX Field Lighting" :
+                    IsDirectLit ? "CLAX Stored Lighting" : "CLAX GBuffer Debug";
                 cmd.BeginSample(sample);
                 DrawToCamera(cmd, camera, _consumerPass, _targets.Properties);
                 cmd.EndSample(sample);
@@ -295,13 +318,16 @@ namespace CLAX.Rendering
             cmd.DrawProcedural(Matrix4x4.identity, _debug, pass, MeshTopology.Triangles, 3, 1, block);
         }
 
+        internal void AbortSubmission() => _field?.AbortSubmission();
+
         internal void ReportSubmitted(string pass)
         {
-            if (!Application.isPlaying || (_reported && (!IsLit || !_frame.SunChanged)))
+            bool fieldBuilt = _field?.CommitSubmission() ?? false;
+            if (!Application.isPlaying || (_reported && !fieldBuilt && (!IsLit || !_frame.SunChanged)))
                 return;
 
             string lights = IsLit ? _frame.DescribeLights(Prefix) : string.Empty;
-            string output = string.Empty;
+            string output = _field?.Describe(fieldBuilt) ?? string.Empty;
             if (IsMatched)
             {
                 RenderTexture lit = _targets.L;
@@ -320,10 +346,14 @@ namespace CLAX.Rendering
                 $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{output}{lights}");
         }
 
-        private void Release()
+        private void Release(bool disposing = false)
         {
             _targets?.Dispose();
             _targets = null;
+            if (disposing)
+                _field?.Dispose();
+            else
+                _field?.Release();
             _reported = false;
         }
 
@@ -346,7 +376,7 @@ namespace CLAX.Rendering
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged -= OnPlayMode;
 #endif
-            Release();
+            Release(disposing: true);
         }
 
         private sealed class Targets : IDisposable
