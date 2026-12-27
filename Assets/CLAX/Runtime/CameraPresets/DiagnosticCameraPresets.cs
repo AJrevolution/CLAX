@@ -27,6 +27,9 @@ namespace CLAX.Rendering
         private bool _unfocused;
         private bool _waitForRelease;
         private int _resumeFrame;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private ArenaScenarioControls _arena;
+#endif
 
         private static bool EventRequested =>
             GraphicsSettings.currentRenderPipeline is ClaxRenderPipelineAsset asset &&
@@ -56,6 +59,14 @@ namespace CLAX.Rendering
                     EnableButton(ref _warm, "Warm pulse", "<Keyboard>/q");
                     EnableButton(ref _cool, "Cool pulse", "<Keyboard>/e");
                     EnableButton(ref _replay, "Replay pulses", "<Keyboard>/r");
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    if (Application.isPlaying && _camera.CompareTag("MainCamera") &&
+                        _camera.cameraType == CameraType.Game &&
+                        gameObject.scene.path == "Assets/CLAX/Scenes/VulkanBringUp.unity" &&
+                        GraphicsSettings.currentRenderPipeline is ClaxRenderPipelineAsset source &&
+                        source.ScenarioRequested)
+                        _arena = new ArenaScenarioControls(this, _camera);
+#endif
                 }
             }
             catch
@@ -81,6 +92,10 @@ namespace CLAX.Rendering
 
         private void DisposeActions()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _arena?.Dispose();
+            _arena = null;
+#endif
             DisposeButton(ref _warm, OnCommand);
             DisposeButton(ref _cool, OnCommand);
             DisposeButton(ref _replay, OnCommand);
@@ -120,6 +135,10 @@ namespace CLAX.Rendering
 
             _waitForRelease = true;
             _resumeFrame = Time.frameCount;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Suspended)
+                _arena?.Suspend(_paused ? "application paused" : "focus lost", false);
+#endif
             ResetOwner(!Suspended);
         }
 
@@ -131,6 +150,10 @@ namespace CLAX.Rendering
 
         private void Update()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!Suspended)
+                _arena?.Tick();
+#endif
             // Only rearm here. Presses come exclusively from performed callbacks.
             if (!_waitForRelease || Suspended || Time.frameCount == _resumeFrame)
                 return;
@@ -166,6 +189,10 @@ namespace CLAX.Rendering
 
         private void OnCommand(InputAction.CallbackContext context)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_arena != null && _arena.Captures)
+                return;
+#endif
             if (!EventRequested || Suspended || _waitForRelease)
                 return;
 
@@ -202,6 +229,11 @@ namespace CLAX.Rendering
             {
                 if (Suspended || _waitForRelease)
                     return;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (_arena != null && _arena.Consume(context))
+                    return;
+#endif
 
                 if (context.control.device is Touchscreen screen)
                 {

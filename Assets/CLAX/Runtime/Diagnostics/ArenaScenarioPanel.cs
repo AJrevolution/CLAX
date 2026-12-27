@@ -1,0 +1,525 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using TouchPhase = UnityEngine.InputSystem.TouchPhase;
+using Request = CLAX.Rendering.ArenaScenario.Request;
+using Status = CLAX.Rendering.ArenaScenario.Status;
+using Workload = CLAX.Rendering.ArenaScenario.Workload;
+
+namespace CLAX.Rendering
+{
+    internal enum ArenaButton { None, Quiet, Field, Burst, Reference, Overview, Manual, Preview, Run }
+
+    internal readonly struct ArenaLayout
+    {
+        private readonly Rect _safe;
+        private readonly int _width, _height;
+        private readonly float _x, _y;
+        internal readonly float Scale;
+
+        internal ArenaLayout(Rect safe, int width, int height)
+        {
+            _safe = safe;
+            _width = width;
+            _height = height;
+            Scale = Mathf.Min(safe.width / 2048f, safe.height / 970f);
+            _x = safe.center.x - 1024f * Scale;
+            _y = height - safe.center.y - 485f * Scale;
+        }
+
+        internal static ArenaLayout Current => new ArenaLayout(Screen.safeArea, Screen.width, Screen.height);
+        internal bool Valid => Scale > 0f && _width == Screen.width && _height == Screen.height &&
+            _safe.Equals(Screen.safeArea);
+
+        internal Rect Box(float x, float y, float w, float h) =>
+            new Rect(_x + x * Scale, _y + y * Scale, w * Scale, h * Scale);
+
+        internal Rect Bounds(ArenaButton button)
+        {
+            int i = (int)button - 1;
+            if (i < 3)
+                return Box(86 + 634 * i, 205, 608, 153);
+            if (i < 5)
+                return Box(86 + 634 * (i - 3), 444, 608, 111);
+            return Box(86 + 634 * (i - 5), 700, 608, 153);
+        }
+
+        internal ArenaButton Hit(Vector2 position, bool ready)
+        {
+            if (!Valid)
+                return ArenaButton.None;
+            position.y = _height - position.y;
+            int last = (int)(ready ? ArenaButton.Run : ArenaButton.Manual);
+            for (int i = 1; i <= last; i++)
+                if (Bounds((ArenaButton)i).Contains(position))
+                    return (ArenaButton)i;
+            return ArenaButton.None;
+        }
+
+        internal static bool Corner(Vector2 position)
+        {
+            Rect area = Screen.safeArea;
+            float side = Mathf.Min(area.width, area.height) * 0.1f;
+            return side > 0f && position.x >= area.xMin && position.x <= area.xMin + side &&
+                position.y >= area.yMax - side && position.y <= area.yMax;
+        }
+    }
+
+    internal sealed class ArenaScenarioControls : IDisposable
+    {
+        private readonly DiagnosticCameraPresets _owner;
+        private readonly Camera _camera;
+        private ArenaScenarioPanel _panel;
+        private InputAction _motion;
+        private InputAction _contacts;
+        private Status _status;
+        private Workload _work = Workload.Burst;
+        private bool _overview, _shortcut, _drain;
+        private int _lockedFrame;
+        private InputDevice _device;
+        private int _finger;
+        private ArenaLayout _layout;
+        private ArenaButton _down;
+
+        private static bool TogglePressed => Keyboard.current != null &&
+            Keyboard.current.f8Key.wasPressedThisFrame;
+
+        internal bool Captures => _status.Owns || _shortcut || _drain || _device != null ||
+            (_status.Ready && TogglePressed);
+
+        internal ArenaScenarioControls(DiagnosticCameraPresets owner, Camera camera)
+        {
+            _owner = owner;
+            _camera = camera;
+            try
+            {
+                _panel = owner.gameObject.AddComponent<ArenaScenarioPanel>();
+                _panel.hideFlags = HideFlags.DontSave;
+                _panel.enabled = false;
+                _motion = new InputAction("Arena pointer motion", InputActionType.PassThrough);
+                _motion.AddBinding("<Mouse>/position");
+                _motion.AddBinding("<Touchscreen>/primaryTouch/position");
+                _motion.performed += Moved;
+                _contacts = new InputAction("Arena contacts", InputActionType.PassThrough);
+                _contacts.AddBinding("<Touchscreen>/touch*/press");
+                _contacts.AddBinding("<Mouse>/leftButton");
+                _contacts.performed += Contact;
+                SceneManager.activeSceneChanged += SceneChanged;
+#if UNITY_EDITOR
+                UnityEditor.EditorApplication.pauseStateChanged += EditorPause;
+#endif
+                Drain();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        private Status Send(Request request, string reason = null)
+        {
+            if (RenderPipelineManager.currentPipeline is ClaxRenderPipeline live &&
+                live.ScenarioControl(_camera, _owner, request, _work, _overview, reason, out Status result))
+                return result;
+            return default;
+        }
+
+        private void SceneChanged(Scene from, Scene to) => Suspend("scene changed", true);
+
+#if UNITY_EDITOR
+        private void EditorPause(UnityEditor.PauseState state)
+        {
+            if (state == UnityEditor.PauseState.Paused)
+                Suspend("Editor paused", false);
+        }
+#endif
+
+        internal void Suspend(string reason, bool detach)
+        {
+            Drain();
+            _status = Send(detach ? Request.Detach : Request.Interrupt, reason);
+            Show(false);
+        }
+
+        public void Dispose()
+        {
+            SceneManager.activeSceneChanged -= SceneChanged;
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.pauseStateChanged -= EditorPause;
+#endif
+            Suspend("controls disabled", true);
+            if (_motion != null)
+            {
+                _motion.performed -= Moved;
+                _motion.Dispose();
+            }
+            if (_contacts != null)
+            {
+                _contacts.performed -= Contact;
+                _contacts.Dispose();
+            }
+            if (_panel)
+                UnityEngine.Object.Destroy(_panel);
+        }
+
+        private void Show(bool show)
+        {
+            if (!_panel || _panel.enabled == show)
+                return;
+            _panel.enabled = show;
+            if (show)
+            {
+                _motion.Enable();
+                _contacts.Enable();
+            }
+            else
+            {
+                _motion.Disable();
+                _contacts.Disable();
+            }
+        }
+
+        private void Drain()
+        {
+            _shortcut = false;
+            _device = null;
+            _down = ArenaButton.None;
+            _drain = true;
+            _lockedFrame = Time.frameCount;
+        }
+
+        private static bool Held()
+        {
+            var devices = InputSystem.devices;
+            for (int i = 0; i < devices.Count; i++)
+            {
+                if (devices[i] is Keyboard keys && keys.anyKey.isPressed)
+                    return true;
+                if (devices[i] is Mouse mouse && (mouse.leftButton.isPressed ||
+                    mouse.rightButton.isPressed || mouse.middleButton.isPressed))
+                    return true;
+                if (devices[i] is Touchscreen screen)
+                    for (int j = 0; j < screen.touches.Count; j++)
+                        if (screen.touches[j].press.isPressed)
+                            return true;
+            }
+            return false;
+        }
+
+        internal bool Consume(InputAction.CallbackContext context)
+        {
+            if (_drain || _shortcut || TogglePressed || Time.frameCount == _lockedFrame)
+                return true;
+            if (context.control.device is Touchscreen screen)
+            {
+                var touch = screen.primaryTouch;
+                if (context.control != touch.press || touch.phase.ReadValue() != TouchPhase.Began)
+                    return true;
+                Vector2 point = touch.position.ReadValue();
+                if (ArenaLayout.Corner(point))
+                {
+                    if (_status.Owns || _status.Ready)
+                        _shortcut = true;
+                    return true;
+                }
+                if (_status.Panel && _panel && _panel.enabled)
+                    Down(screen, point, touch.touchId.ReadValue());
+            }
+            return _status.Owns;
+        }
+
+        private void Down(InputDevice device, Vector2 point, int finger)
+        {
+            if (device is Touchscreen && _device is Mouse)
+                _device = null;
+            if (_device != null || !_panel.Layout.Valid)
+            {
+                Drain();
+                return;
+            }
+            _layout = _panel.Layout;
+            _device = device;
+            _finger = finger;
+            _down = _layout.Hit(point, _status.Ready);
+            if (_down == ArenaButton.None)
+                Drain();
+        }
+
+        private void Moved(InputAction.CallbackContext context)
+        {
+            if (_device != null && context.control.device == _device &&
+                _layout.Hit(context.ReadValue<Vector2>(), _status.Ready) != _down)
+                Drain();
+        }
+
+        private void Contact(InputAction.CallbackContext context)
+        {
+            if (_drain || _shortcut || !_status.Panel || !_panel || !_panel.enabled)
+                return;
+            if (context.control.device is Mouse mouse)
+            {
+                if (mouse.leftButton.isPressed && _device == null)
+                    Down(mouse, mouse.position.ReadValue(), 0);
+                return;
+            }
+            if (!(context.control.parent is TouchControl touch))
+                return;
+
+            var screen = (Touchscreen)context.control.device;
+            if (!touch.press.isPressed)
+            {
+                if (_device == screen && touch.phase.ReadValue() == TouchPhase.Canceled)
+                    Drain();
+                return;
+            }
+
+            if (_device is Touchscreen && (_device != screen || _finger != touch.touchId.ReadValue()))
+                Drain();
+
+            int pressed = 0;
+            for (int i = 0; i < screen.touches.Count; i++)
+                if (screen.touches[i].press.isPressed && ++pressed > 1)
+                {
+                    Drain();
+                    return;
+                }
+        }
+
+        private ArenaButton Released()
+        {
+            if (_device == null)
+                return ArenaButton.None;
+
+            Vector2 point;
+            bool released;
+            if (!_device.added || !_layout.Valid)
+            {
+                Drain();
+                return ArenaButton.None;
+            }
+            if (_device is Touchscreen screen)
+            {
+                var touch = screen.primaryTouch;
+                point = touch.position.ReadValue();
+                released = !touch.press.isPressed;
+                if (touch.touchId.ReadValue() != _finger ||
+                    (released && touch.phase.ReadValue() != TouchPhase.Ended))
+                {
+                    Drain();
+                    return ArenaButton.None;
+                }
+            }
+            else
+            {
+                var pointer = (Mouse)_device;
+                point = pointer.position.ReadValue();
+                released = !pointer.leftButton.isPressed && pointer.leftButton.wasReleasedThisFrame;
+                if (!released && !pointer.leftButton.isPressed)
+                {
+                    Drain();
+                    return ArenaButton.None;
+                }
+            }
+
+            if (_layout.Hit(point, _status.Ready) != _down)
+            {
+                Drain();
+                return ArenaButton.None;
+            }
+            if (!released)
+                return ArenaButton.None;
+
+            ArenaButton command = _down;
+            Drain();
+            if (Held())
+                return ArenaButton.None;
+            _drain = false;
+            return command;
+        }
+
+        private void Apply(ArenaButton button)
+        {
+            switch (button)
+            {
+                case ArenaButton.Quiet: _work = Workload.Quiet; break;
+                case ArenaButton.Field: _work = Workload.Field; break;
+                case ArenaButton.Burst: _work = Workload.Burst; break;
+                case ArenaButton.Reference: _overview = false; break;
+                case ArenaButton.Overview: _overview = true; break;
+                case ArenaButton.Manual: _status = Send(Request.Manual); break;
+                case ArenaButton.Preview: _status = Send(Request.Preview); break;
+                case ArenaButton.Run: _status = Send(Request.Run); break;
+            }
+        }
+
+        internal void Tick()
+        {
+            Status previous = _status;
+            _status = Send(Request.Poll);
+            if (previous.Owns != _status.Owns || previous.Running != _status.Running)
+                Drain();
+
+            if (_drain)
+            {
+                if (Time.frameCount != _lockedFrame && !Held())
+                    _drain = false;
+            }
+            else if (_shortcut || TogglePressed)
+            {
+                Drain();
+                if (_status.Running)
+                    _status = Send(Request.Cancel);
+                else if (_status.Panel)
+                    _status = Send(Request.Manual);
+                else if (_status.Ready)
+                {
+                    _work = Workload.Burst;
+                    _overview = _owner.IsOverview;
+                    _status = Send(Request.Open);
+                }
+            }
+            else if (_status.Panel && _panel && _panel.enabled)
+            {
+                Apply(Released());
+            }
+
+            Show(_status.Panel);
+            if (_status.Panel && _panel)
+                _panel.Display(_status, _work, _overview);
+        }
+    }
+
+    public sealed class ArenaScenarioPanel : MonoBehaviour
+    {
+        private static readonly Color Ink = new Color32(10, 20, 29, 255);
+        private static readonly Color Card = new Color32(23, 39, 54, 255);
+        private static readonly Color Action = new Color32(33, 52, 69, 255);
+        private static readonly Color Edge = new Color32(39, 60, 75, 255);
+        private static readonly Color Selected = new Color32(17, 53, 55, 255);
+        private static readonly Color Mint = new Color32(102, 221, 209, 255);
+        private static readonly Color White = new Color32(242, 247, 251, 255);
+        private static readonly Color Muted = new Color32(175, 193, 207, 255);
+        private static readonly Color Warning = new Color32(255, 193, 125, 255);
+        private GUIStyle _label;
+        private Status _status;
+        private Workload _work;
+        private bool _overview;
+        private string _size, _agents, _animation;
+        internal ArenaLayout Layout { get; private set; }
+
+        internal void Display(Status status, Workload work, bool overview)
+        {
+            var info = status.Current;
+            if (_agents == null || !_status.Current.Matches(info))
+            {
+                var a = info.Agents;
+                _size = $"{info.Width} x {info.Height}";
+                _agents = $"{a.Count} agents requested   |   Culling {(a.Culling ? "on" : "off")}";
+                string pose = !a.Rigid ? "Rigid animation off" :
+                    a.Tick < 0 ? "Live rigid animation" : $"Rigid tick {a.Tick}";
+                _animation = $"{pose}   |   {info.Capacity} spark slots";
+            }
+            _status = status;
+            _work = work;
+            _overview = overview;
+            Layout = ArenaLayout.Current;
+        }
+
+        private void Fill(Rect area, Color color, float radius = 0f)
+        {
+            GUI.DrawTexture(area, Texture2D.whiteTexture, ScaleMode.StretchToFill,
+                true, 0f, color, 0f, radius * Layout.Scale);
+        }
+
+        private void Label(Rect area, string text, int size, Color color, bool bold = false,
+            TextAnchor anchor = TextAnchor.MiddleLeft)
+        {
+            _label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+            _label.fontSize = Mathf.Max(10, Mathf.RoundToInt(size * Layout.Scale));
+            _label.alignment = anchor;
+            _label.normal.textColor = color;
+            GUI.Label(area, text, _label);
+        }
+
+        private void Button(ArenaButton button, string title, string hint, bool selected = false)
+        {
+            Rect box = Layout.Bounds(button);
+            bool action = (int)button >= (int)ArenaButton.Manual;
+            bool run = button == ArenaButton.Run;
+            bool disabled = !_status.Ready && (run || button == ArenaButton.Preview);
+            float s = Layout.Scale;
+            Fill(box, selected ? Mint : Edge, 13);
+            float inset = 2 * s;
+            Rect inner = new Rect(box.x + inset, box.y + inset, box.width - 2 * inset, box.height - 2 * inset);
+            Fill(inner, disabled ? Card : selected ? Selected : run ? Mint : action ? Action : Card, 11);
+            Color main = disabled ? Muted : run ? Ink : selected ? Mint : White;
+            Color sub = run && !disabled ? Ink : Muted;
+            float pad = action ? 0 : 32 * s;
+            var titleBox = new Rect(box.x + pad, box.y, box.width - pad, box.height);
+            if (hint != null)
+            {
+                titleBox.y += 10 * s;
+                titleBox.height = 77 * s;
+                Label(new Rect(box.x + pad, box.y + 80 * s, box.width - pad, 54 * s),
+                    hint, 25, sub, false, action ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft);
+            }
+            Label(titleBox, title, action ? 32 : hint == null ? 29 : 38, main, true,
+                action ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft);
+            if (!action)
+            {
+                float x = box.xMax - 55 * s;
+                float y = box.y + (hint == null ? 55 : 50) * s;
+                Fill(new Rect(x - 13*s, y - 13*s, 26*s, 26*s), selected ? Mint : Muted, 13);
+                Fill(new Rect(x - 10*s, y - 10*s, 20*s, 20*s), selected ? Selected : Card, 10);
+                if (selected)
+                    Fill(new Rect(x - 6*s, y - 6*s, 12*s, 12*s), Mint, 6);
+            }
+        }
+
+        private void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint || !Layout.Valid)
+                return;
+            _label ??= new GUIStyle(GUI.skin.label)
+            {
+                padding = new RectOffset(), clipping = TextClipping.Clip, wordWrap = false
+            };
+
+            Fill(new Rect(0, 0, Screen.width, Screen.height), Ink);
+            Label(Layout.Box(86, 24, 150, 78), "CLAX", 39, Mint, true);
+            Label(Layout.Box(245, 24, 630, 78), "Arena scenarios", 40, White, true);
+            Label(Layout.Box(1000, 24, 390, 78), "Classic   /   Particle Lit", 29, Muted);
+            Label(Layout.Box(1410, 24, 305, 78), _status.Ready ? "*  Ready" : "Unavailable",
+                27, _status.Ready ? Mint : Warning, true);
+            Label(Layout.Box(1715, 24, 247, 78), _size, 27, Muted, false, TextAnchor.MiddleRight);
+            Fill(Layout.Box(86, 120, 1876, 2), Edge);
+            Label(Layout.Box(86, 146, 700, 50), "WORKLOAD", 23, Muted, true);
+            Button(ArenaButton.Quiet, "Quiet", "No events or sparks", _work == Workload.Quiet);
+            Button(ArenaButton.Field, "Field", "Light pulses only", _work == Workload.Field);
+            Button(ArenaButton.Burst, "Burst", "Light pulses and sparks", _work == Workload.Burst);
+            Label(Layout.Box(86, 385, 600, 50), "CAMERA", 23, Muted, true);
+            Label(Layout.Box(1354, 385, 608, 50), "CURRENT SETUP", 23, Muted, true);
+            Button(ArenaButton.Reference, "Reference", null, !_overview);
+            Button(ArenaButton.Overview, "Overview", null, _overview);
+            Label(Layout.Box(1354, 432, 608, 58), _agents, 25, White);
+            Label(Layout.Box(1354, 487, 608, 58), _animation, 25, Muted);
+            Fill(Layout.Box(86, 601, 1876, 2), Edge);
+            Label(Layout.Box(86, 614, 210, 66), "LAST RUN", 23, Muted, true);
+            Label(Layout.Box(302, 614, 1210, 66), _status.Last ?? "No run yet", 25, White);
+            Label(Layout.Box(1490, 614, 472, 66), "F8 or upper-left corner to cancel", 23, Muted, false, TextAnchor.MiddleRight);
+            Button(ArenaButton.Manual, "Return to manual", "Use touch zones or Q / E / R");
+            Button(ArenaButton.Preview, "Preview", "One 6 s cycle");
+            Button(ArenaButton.Run, "Run 30 s", "6 s warm-up + 5 cycles");
+            Label(Layout.Box(86, 878, 1340, 66), _status.Blocked ?? "The panel closes during playback.",
+                24, _status.Ready ? Muted : Warning);
+            Label(Layout.Box(1428, 878, 534, 66), "Timed runs take about 36 s.", 24, Muted,
+                false, TextAnchor.MiddleRight);
+        }
+    }
+}
+#endif

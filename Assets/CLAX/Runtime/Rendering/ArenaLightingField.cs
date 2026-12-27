@@ -160,6 +160,11 @@ namespace CLAX.Rendering
             return kernel;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal GraphicsFormat ActualFormat => _texture.graphicsFormat;
+        internal int TextureVersion { get; private set; }
+#endif
+
         internal void Prepare()
         {
             if (Matches(_texture))
@@ -183,6 +188,11 @@ namespace CLAX.Rendering
             };
 
             _texture = new RenderTexture(descriptor);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            ++TextureVersion;
+#endif
+
             try
             {
                 _texture.name = "CLAX Arena Field";

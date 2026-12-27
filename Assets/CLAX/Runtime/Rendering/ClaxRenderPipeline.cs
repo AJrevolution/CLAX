@@ -77,8 +77,15 @@ namespace CLAX.Rendering
             {
                 foreach (Camera camera in cameras)
                 {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    if (camera && camera.cameraType == CameraType.Game &&
+                        _stored?.Scenario != null && _stored.Scenario.OtherCamera(camera))
+                        continue;
+#endif
                     if (SupportsCamera(camera))
                         RenderCamera(context, camera);
+                    else if (camera && camera.cameraType == CameraType.Game)
+                        _stored?.SuspendEventInput(camera);
                 }
             }
             finally
@@ -86,6 +93,45 @@ namespace CLAX.Rendering
                 EndContextRendering(context, cameras);
             }
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private string ScenarioBlock(Camera camera)
+        {
+            if (!Application.isPlaying || !Application.isFocused)
+                return "Waiting for focus";
+            if (disposed || !ReferenceEquals(RenderPipelineManager.currentPipeline, this) ||
+                !RenderPipelineManager.pipelineSwitchCompleted)
+                return "Pipeline unavailable";
+            if (!Source || !Source.ScenarioRequested || !ReferenceEquals(Source, _eventSource) ||
+                !ReferenceEquals(GraphicsSettings.currentRenderPipeline, Source))
+                return "Pipeline asset changed";
+            if (!camera || !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game ||
+                !camera.CompareTag("MainCamera") || !SupportsCamera(camera))
+                return "Main camera unavailable";
+            if (camera.allowDynamicResolution || (camera.allowMSAA && QualitySettings.antiAliasing > 1) ||
+                !DeferredFrame.SupportsProjection(camera))
+                return "Unsupported camera settings";
+            if (_gpuInstances == null || !_gpuInstances.BenchmarkIndirect ||
+                !_gpuInstances.BenchmarkSettings.Matches(Source.Snapshot))
+                return "Agent settings unavailable";
+            return null;
+        }
+
+        internal bool ScenarioControl(Camera camera, DiagnosticCameraPresets presets,
+            ArenaScenario.Request request, ArenaScenario.Workload work, bool overview,
+            string reason, out ArenaScenario.Status status)
+        {
+            status = default;
+            if (disposed || _stored?.Scenario == null || !presets || !camera ||
+                !ReferenceEquals(RenderPipelineManager.currentPipeline, this) ||
+                presets.gameObject != camera.gameObject || _stored.Scenario.OtherCamera(camera))
+                return false;
+
+            status = _stored.Scenario.Control(camera, presets, request, work, overview,
+                ScenarioBlock(camera), reason);
+            return true;
+        }
+#endif
 
         internal bool TryQueueFieldEvent(Camera camera, FieldCommand command)
         {
@@ -160,6 +206,16 @@ namespace CLAX.Rendering
                     _nativeLighting.TryPrepare(camera, _gpuInstances, cullingResults);
                 bool stored = eligible && _stored != null &&
                     _stored.TryPrepare(camera, _gpuInstances, cullingResults);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (stored && _stored.Scenario != null && Application.isPlaying &&
+                    (_stored.Scenario.Owns || camera.CompareTag("MainCamera")))
+                {
+                    BenchmarkSettings settings = _gpuInstances != null
+                        ? _gpuInstances.BenchmarkSettings : default;
+                    _stored.StageScenario(camera, settings, ScenarioBlock(camera));
+                }
+#endif
 
                 context.SetupCameraProperties(camera);
                 GpuInstanceRenderer.Submission submission = default;
@@ -245,7 +301,16 @@ namespace CLAX.Rendering
                 if (native)
                     _nativeLighting.ReportSubmitted(recordedInstances ? submission.passName : "None");
                 else if (stored)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    bool hasTick = recordedInstances && _gpuInstances.BenchmarkSettings.Rigid;
+                    _stored.ReportSubmitted(recordedInstances ? submission.passName : "None", camera,
+                        hasTick ? submission.animation.tick : -1L,
+                        _stored.Scenario != null ? ScenarioBlock(camera) : null);
+#else
                     _stored.ReportSubmitted(recordedInstances ? submission.passName : "None", camera);
+#endif
+                }
                 else if (!_hasReportedGameRender && hasCullingParameters &&
                     camera.cameraType == CameraType.Game && Application.isPlaying)
                 {
@@ -263,7 +328,7 @@ namespace CLAX.Rendering
                 if (camera.cameraType == CameraType.Game)
                     _renderFailure ??= _gpuInstances?.BenchmarkFailure ?? error.Message;
 #endif
-                _stored?.AbortSubmission();
+                _stored?.AbortSubmission(camera);
                 if (executingInstances)
                     _gpuInstances.InvalidateSubmission();
                 _commands.Clear();

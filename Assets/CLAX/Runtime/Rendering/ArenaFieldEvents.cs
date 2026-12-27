@@ -53,6 +53,8 @@ namespace CLAX.Rendering
             _pending |= command & (FieldCommand.Warm | FieldCommand.Cool | FieldCommand.Replay);
         }
 
+        internal void ClearPending() => _pending = FieldCommand.None;
+
         internal void Reset()
         {
             _pending = FieldCommand.None;

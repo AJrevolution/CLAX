@@ -36,6 +36,8 @@ namespace CLAX.Rendering
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal bool StoredRequested => _storedView != StoredGBufferView.Off;
+        internal bool ScenarioRequested =>
+            !_enableNativeSubpassProof && _storedView == StoredGBufferView.ParticleLit;
         internal bool BenchmarkCompatible =>
             !_enableNativeSubpassProof && !StoredRequested && _enableGpuInstances && _useIndirectInstances;
 

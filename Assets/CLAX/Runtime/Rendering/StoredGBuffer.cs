@@ -48,6 +48,17 @@ namespace CLAX.Rendering
         private readonly ArenaLightingField _field;
         private readonly ArenaFieldEvents _events;
         private readonly ArenaParticles _particles;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal readonly ArenaScenario Scenario;
+        private int _targetVersion;
+
+        internal void StageScenario(Camera camera, BenchmarkSettings agents, string blocked)
+        {
+            var setup = new ArenaScenario.Setup(agents, _targets.D, _field.ActualFormat,
+                _particles.Slots, _targetVersion, _field.TextureVersion, _particles.BufferVersion);
+            Scenario.Stage(camera, setup, blocked);
+        }
+#endif
         private Camera _eventCamera;
         private bool _eventReported;
         private readonly int _count;
@@ -100,6 +111,10 @@ namespace CLAX.Rendering
                 _field = new ArenaLightingField(arenaFieldShader, _events != null);
             if (view == StoredGBufferView.ParticleLit)
                 _particles = new ArenaParticles(arenaParticlesShader, debug);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_particles != null)
+                Scenario = new ArenaScenario(_events);
+#endif
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
 #endif
@@ -110,20 +125,36 @@ namespace CLAX.Rendering
             if (_events == null || _eventCamera != camera || _failed || _unsupportedProjection)
                 return false;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null && !Scenario.AcceptsManual(camera))
+                return false;
+#endif
+
             _events.Queue(command);
             return true;
         }
 
         internal void SuspendEventInput(Camera camera)
         {
-            if (_events != null && _eventCamera == camera)
-                _eventCamera = null;
+            if (_events == null || (_eventCamera && _eventCamera != camera))
+                return;
+
+            _events.ClearPending();
+            _eventCamera = null;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!_failed && Scenario != null && !Scenario.OtherCamera(camera))
+                Scenario.Fail(_unsupportedProjection ? "Unsupported projection" : "Missing camera cull");
+#endif
         }
 
         internal void ResetEvents(Camera camera, bool refresh)
         {
             if (_events == null || (_eventCamera && _eventCamera != camera))
                 return;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            Scenario?.Interrupt("camera reset", false);
+#endif
 
             _events.Reset();
             _particles?.Reset();
@@ -242,6 +273,9 @@ namespace CLAX.Rendering
 
                 Targets old = _targets;
                 _targets = next;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                ++_targetVersion;
+#endif
                 old?.Dispose();
                 return true;
             }
@@ -297,6 +331,10 @@ namespace CLAX.Rendering
             if (!_failed)
                 Debug.LogWarning($"{Prefix} SKIPPED; View={_view}; Size={_width}x{_height}; " +
                     $"{reason} Using forward path.");
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null)
+                Scenario.Fail(reason);
+#endif
             _failed = true;
             Release();
             return false;
@@ -304,19 +342,38 @@ namespace CLAX.Rendering
 
         internal void BeginGeometry(CommandBuffer cmd)
         {
-            ArenaFieldEvents.Ages ages = default;
             if (_events != null)
             {
-                int frame = Time.frameCount;
-                if (!_events.HasSample(frame))
-                    _events.Sample(frame, Time.unscaledTimeAsDouble);
+                ArenaFieldEvents.Ages fieldAges;
+                ArenaFieldEvents.Ages particleAges;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (Scenario != null && Scenario.Owns)
+                {
+                    var staged = Scenario.Candidate;
+                    if (!staged.HasValue || staged.Value.Frame != Time.frameCount)
+                        throw new InvalidOperationException("Missing arena scenario sample.");
 
-                ages = _events.Current;
-                _field.SetPulseAges(ages);
+                    fieldAges = staged.Value.Field;
+                    particleAges = staged.Value.Particles;
+                }
+                else
+#endif
+                {
+                    int frame = Time.frameCount;
+                    if (!_events.HasSample(frame))
+                        _events.Sample(frame, Time.unscaledTimeAsDouble);
+
+                    fieldAges = particleAges = _events.Current;
+                }
+
+                _field.SetPulseAges(fieldAges);
+                _field.RecordIfNeeded(cmd);
+                _particles?.RecordUpdate(cmd, particleAges);
             }
-
-            _field?.RecordIfNeeded(cmd);
-            _particles?.RecordUpdate(cmd, ages);
+            else
+            {
+                _field?.RecordIfNeeded(cmd);
+            }
             cmd.BeginSample("CLAX Stored Geometry");
             cmd.SetKeyword(_octKeyword, _normalFormat == CompactNormalFormat);
             cmd.SetRenderTarget(_targets.Binding);
@@ -385,13 +442,28 @@ namespace CLAX.Rendering
             cmd.DrawProcedural(Matrix4x4.identity, _debug, pass, MeshTopology.Triangles, 3, 1, block);
         }
 
-        internal void AbortSubmission()
+        internal void AbortSubmission(Camera camera)
         {
             _field?.AbortSubmission();
             _particles?.AbortSubmission();
+            if (!camera || camera.cameraType != CameraType.Game)
+                return;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null && !Scenario.OtherCamera(camera))
+                Scenario.Fail("Submission aborted");
+#endif
+            if (!_eventCamera || _eventCamera == camera)
+            {
+                _events?.ClearPending();
+                _eventCamera = null;
+            }
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal void ReportSubmitted(string pass, Camera camera, long animationTick, string blocked)
+#else
         internal void ReportSubmitted(string pass, Camera camera)
+#endif
         {
             bool fieldBuilt = _field?.CommitSubmission() ?? false;
             bool particlesUpdated = _particles?.CommitSubmission() ?? false;
@@ -403,6 +475,12 @@ namespace CLAX.Rendering
             {
                 if (!_eventCamera || !_eventCamera.isActiveAndEnabled)
                     _eventCamera = camera;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (Scenario != null && (Scenario.Owns || camera.CompareTag("MainCamera")) &&
+                    !Scenario.OtherCamera(camera))
+                    Scenario.Confirm(camera, pass, animationTick,
+                        _eventCamera == camera ? blocked : "Input camera changed");
+#endif
                 if (_eventReported)
                     return;
                 _eventReported = true;
@@ -416,6 +494,10 @@ namespace CLAX.Rendering
             string output = _field?.Describe(fieldBuilt) ?? string.Empty;
             if (_particles != null)
                 output += _particles.Describe(particlesUpdated);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null)
+                output += "; Arena scenarios: F8 or top-left safe-area corner";
+#endif
             if (IsMatched)
             {
                 RenderTexture lit = _targets.L;
@@ -436,6 +518,10 @@ namespace CLAX.Rendering
 
         private void Release(bool disposing = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (disposing || !_failed)
+                Scenario?.Interrupt(disposing ? "pipeline disposed" : "Play transition", true);
+#endif
             _events?.Reset();
             _eventCamera = null;
             _particles?.Release();
@@ -454,11 +540,11 @@ namespace CLAX.Rendering
             if (state == UnityEditor.PlayModeStateChange.ExitingEditMode ||
                 state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
             {
+                _failed = false;
                 Release();
                 _frame.Reset();
                 _eventReported = false;
                 _unsupportedProjection = false;
-                _failed = false;
             }
         }
 #endif

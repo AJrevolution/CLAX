@@ -74,6 +74,11 @@ namespace CLAX.Rendering
             _pass = pass;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal int Slots => _buffer.count;
+        internal int BufferVersion { get; private set; }
+#endif
+
         private bool ValidBuffer() =>
             _buffer != null && _buffer.IsValid() && _buffer.count == Capacity && _buffer.stride == Stride;
 
@@ -94,6 +99,9 @@ namespace CLAX.Rendering
                     throw new InvalidOperationException("Arena particle buffer requires 128 records of 32 bytes.");
                 _buffer.name = "CLAX Arena Particles";
                 _properties.SetBuffer(Records, _buffer);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                ++BufferVersion;
+#endif
             }
 
             _properties.SetTexture(Depth, depth, RenderTextureSubElement.Depth);
