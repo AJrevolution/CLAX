@@ -18,6 +18,7 @@ MonoBehaviour:
   _gbufferDebugMaterial: {fileID: 2100000, guid: c50ecca9be2c7e047ab6ab27592c1e77, type: 2}
   _deferredLightingShader: {fileID: 7200000, guid: bb45e0c52519f1a48a7f49aa01e6e9b3, type: 3}
   _arenaFieldShader: {fileID: 7200000, guid: bf79078caa63d78428efad4f4c63a78d, type: 3}
+  _arenaParticlesShader: {fileID: 7200000, guid: 192011bced32996498899a5e62c96758, type: 3}
   _enableGpuInstances: 1
   _useIndirectInstances: 1
   _enableInstanceMotion: 0

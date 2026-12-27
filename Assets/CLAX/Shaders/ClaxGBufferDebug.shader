@@ -241,6 +241,118 @@ Shader "CLAX/GBufferDebug"
             }
             ENDHLSL
         }
+        
+        Pass
+        {
+            Name "DrawArenaParticles"
+            Tags { "LightMode" = "ClaxArenaParticles" }
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            Blend One One
+            ColorMask RGB
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma vertex ParticleVert
+            #pragma fragment ParticleFrag
+            #include "ClaxDeferredCommon.hlsl"
+            #include "ClaxParticleData.hlsl"
+
+            StructuredBuffer<ClaxParticle> _ClaxParticles;
+            Texture2D<float> _ClaxDepth;
+            float4x4 _ClaxParticleView;
+            float4x4 _ClaxLogicalProjection;
+            float4 _ClaxPlanes;
+
+            struct ParticleVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 local : TEXCOORD0;
+                float2 topUV : TEXCOORD1;
+                nointerpolation float eyeZ : TEXCOORD2;
+                nointerpolation float3 color : TEXCOORD3;
+            };
+
+            float2 ParticleCorner(uint corner)
+            {
+                bool right = corner == 1u || corner == 2u || corner == 4u;
+                bool top = corner == 2u || corner == 4u || corner == 5u;
+                return float2(right ? 1.0 : -1.0, top ? 1.0 : -1.0);
+            }
+
+            ParticleVaryings ParticleVert(uint vertexID : SV_VertexID)
+            {
+                ParticleVaryings output = (ParticleVaryings)0;
+                output.positionCS = float4(2.0, 2.0, 0.5, 1.0);
+                uint id = vertexID / 6u;
+                if (id >= CLAX_PARTICLE_CAPACITY)
+                    return output;
+
+                ClaxParticle particle = _ClaxParticles[id];
+                float halfSize = particle.positionSize.w;
+                if (particle.colorLive.w != 1.0 || !ClaxFinite(particle.colorLive.rgb) ||
+                    !(halfSize > 0.0) || !isfinite(halfSize))
+                    return output;
+
+                float4 view = mul(_ClaxParticleView, float4(particle.positionSize.xyz, 1.0));
+                float eyeZ = -view.z;
+                if (!ClaxFinite(view.xyz) || !(eyeZ > _ClaxPlanes.x && eyeZ < _ClaxPlanes.y))
+                    return output;
+
+                float2 local = ParticleCorner(vertexID % 6u);
+                view.xy += local * halfSize;
+
+                // Presentation may rotate. Depth addresses stay in logical camera space.
+                float4 logical = mul(_ClaxLogicalProjection, view);
+                float4 raster = mul(UNITY_MATRIX_P, view);
+                if (!(logical.w > 0.0 && raster.w > 0.0) ||
+                    !all(isfinite(logical)) || !all(isfinite(raster)))
+                    return output;
+
+                float2 ndc = logical.xy / logical.w;
+                output.topUV = float2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
+                output.positionCS = raster;
+                output.local = local;
+                output.eyeZ = eyeZ;
+                output.color = particle.colorLive.rgb;
+                return output;
+            }
+
+            bool ParticleVisible(float raw, float eyeZ)
+            {
+            #if defined(UNITY_REVERSED_Z)
+                if (raw == 0.0)
+                    return true;
+            #else
+                if (raw == 1.0)
+                    return true;
+            #endif
+                float sceneEyeZ;
+                if (!ClaxEyeDepth(raw, float2(1.0, 0.0), _ClaxDepthRows,
+                    _ClaxPlanes.xy, sceneEyeZ))
+                    return false;
+
+                return eyeZ < sceneEyeZ;
+            }
+
+            float4 ParticleFrag(ParticleVaryings input) : SV_Target
+            {
+                float weight = saturate(1.0 - dot(input.local, input.local));
+                if (weight <= 0.0)
+                    discard;
+
+                int2 pixel = ClaxScreenPixel(input.topUV);
+                int2 address = ClaxMapRow(pixel);
+                float raw = _ClaxDepth.Load(int3(address, 0));
+                if (!ParticleVisible(raw, input.eyeZ))
+                    discard;
+
+                return float4(input.color * (weight * weight), 0.0);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }

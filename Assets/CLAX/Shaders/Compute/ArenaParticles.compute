@@ -1,0 +1,47 @@
+#pragma kernel UpdateArenaParticles
+#pragma only_renderers vulkan
+
+#include "../ClaxParticleData.hlsl"
+
+RWStructuredBuffer<ClaxParticle> _ClaxParticles;
+int _ClaxWarmAge;
+int _ClaxCoolAge;
+float4 _ClaxWarmSource;
+float4 _ClaxCoolSource;
+float4 _ClaxWarmRGB;
+float4 _ClaxCoolRGB;
+
+[numthreads(CLAX_PARTICLES_PER_BANK, 1, 1)]
+void UpdateArenaParticles(uint3 threadID : SV_DispatchThreadID)
+{
+    uint id = threadID.x;
+    if (id >= CLAX_PARTICLE_CAPACITY)
+        return;
+
+    uint bank = id / CLAX_PARTICLES_PER_BANK;
+    int age = bank == 0u ? _ClaxWarmAge : _ClaxCoolAge;
+    if (age < 0 || age >= 30)
+    {
+        _ClaxParticles[id] = (ClaxParticle) 0;
+        return;
+    }
+
+    float2 centre = bank == 0u ? _ClaxWarmSource.xy : _ClaxCoolSource.xy;
+    float3 color = bank == 0u ? _ClaxWarmRGB.rgb : _ClaxCoolRGB.rgb;
+    uint i = id % CLAX_PARTICLES_PER_BANK;
+    uint h = (37u * i + 13u * bank) % 64u;
+    float p = (h % 8u) / 7.0;
+    float q = (h / 8u) / 7.0;
+    float theta = 6.28318530718 * (i + 0.5 * bank) / 64.0;
+    float t = age / 30.0;
+
+    float radius = 0.65 + 0.18 * q + (1.15 + 0.95 * p) * t;
+    float2 xz = centre + radius * float2(cos(theta), sin(theta));
+    float y = 0.34 + (3.6 + 1.8 * q) * t - 3.6 * t * t;
+    float halfSize = (0.065 + 0.04 * p) * (1.0 - 0.5 * t);
+
+    ClaxParticle particle;
+    particle.positionSize = float4(xz.x, y, xz.y, halfSize);
+    particle.colorLive = float4(color * (1.0 - t), 1.0);
+    _ClaxParticles[id] = particle;
+}

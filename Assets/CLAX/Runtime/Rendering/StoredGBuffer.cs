@@ -20,7 +20,8 @@ namespace CLAX.Rendering
         MatchedFragment = 9,
         ComputeLit = 10,
         FieldLit = 11,
-        EventLit = 12
+        EventLit = 12,
+        ParticleLit = 13
     }
 
     internal sealed class StoredGBuffer : IDisposable
@@ -46,6 +47,7 @@ namespace CLAX.Rendering
         private readonly ComputeShader _lighting;
         private readonly ArenaLightingField _field;
         private readonly ArenaFieldEvents _events;
+        private readonly ArenaParticles _particles;
         private Camera _eventCamera;
         private bool _eventReported;
         private readonly int _count;
@@ -65,8 +67,10 @@ namespace CLAX.Rendering
 
         private bool IsCompute => _view == StoredGBufferView.ComputeLit;
         private bool IsMatched => IsCompute || _view == StoredGBufferView.MatchedFragment;
+        internal static bool UsesEvents(StoredGBufferView view) =>
+            view == StoredGBufferView.EventLit || view == StoredGBufferView.ParticleLit;
         internal static bool UsesField(StoredGBufferView view) =>
-            view == StoredGBufferView.FieldLit || view == StoredGBufferView.EventLit;
+            view == StoredGBufferView.FieldLit || UsesEvents(view);
         private bool IsField => UsesField(_view);
         private bool IsDirectLit => IsField || _view == StoredGBufferView.Lit || _view == StoredGBufferView.CompactLit;
         private bool IsLit => IsDirectLit || IsMatched;
@@ -82,7 +86,7 @@ namespace CLAX.Rendering
         };
 
         internal StoredGBuffer(StoredGBufferView view, Material debug, int count,
-                                ComputeShader lighting, ComputeShader arenaFieldShader)
+            ComputeShader lighting, ComputeShader arenaFieldShader, ComputeShader arenaParticlesShader)
         {
             _view = view;
             _normalFormat = view == StoredGBufferView.CompactLit ? CompactNormalFormat : SurfaceFormat;
@@ -90,10 +94,12 @@ namespace CLAX.Rendering
             _debug = debug;
             _count = count;
             _lighting = lighting;
-            if (view == StoredGBufferView.EventLit)
+            if (UsesEvents(view))
                 _events = new ArenaFieldEvents();
             if (IsField)
                 _field = new ArenaLightingField(arenaFieldShader, _events != null);
+            if (view == StoredGBufferView.ParticleLit)
+                _particles = new ArenaParticles(arenaParticlesShader, debug);
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
 #endif
@@ -120,6 +126,7 @@ namespace CLAX.Rendering
                 return;
 
             _events.Reset();
+            _particles?.Reset();
             _eventCamera = null;
             if (refresh)
                 _field.InvalidateContents();
@@ -154,6 +161,17 @@ namespace CLAX.Rendering
             }
 
             _frame.Prepare(camera, culling, _view, _targets.Properties, _targets.Presentation);
+            if (_particles != null)
+            {
+                try
+                {
+                    _particles.Prepare(_frame, camera, _targets.D);
+                }
+                catch (Exception error)
+                {
+                    return Reject($"Arena particle preparation failed. {error.Message}");
+                }
+            }
             return true;
         }
 
@@ -242,6 +260,8 @@ namespace CLAX.Rendering
                     return Reject($"{PresentName} pass unavailable.");
             }
 
+            _particles?.ResolvePrograms();
+
             if (!IsCompute)
             {
                 string tag = IsField ? "ClaxFieldLighting" :
@@ -284,15 +304,19 @@ namespace CLAX.Rendering
 
         internal void BeginGeometry(CommandBuffer cmd)
         {
+            ArenaFieldEvents.Ages ages = default;
             if (_events != null)
             {
                 int frame = Time.frameCount;
                 if (!_events.HasSample(frame))
                     _events.Sample(frame, Time.unscaledTimeAsDouble);
 
-                _field.SetPulseAges(_events.Current);
+                ages = _events.Current;
+                _field.SetPulseAges(ages);
             }
+
             _field?.RecordIfNeeded(cmd);
+            _particles?.RecordUpdate(cmd, ages);
             cmd.BeginSample("CLAX Stored Geometry");
             cmd.SetKeyword(_octKeyword, _normalFormat == CompactNormalFormat);
             cmd.SetRenderTarget(_targets.Binding);
@@ -324,6 +348,7 @@ namespace CLAX.Rendering
                 cmd.BeginSample(sample);
                 DrawToCamera(cmd, camera, _consumerPass, _targets.Properties);
                 cmd.EndSample(sample);
+                _particles?.RecordDraw(cmd);
             }
 
             cmd.SetKeyword(_octKeyword, false);
@@ -360,11 +385,17 @@ namespace CLAX.Rendering
             cmd.DrawProcedural(Matrix4x4.identity, _debug, pass, MeshTopology.Triangles, 3, 1, block);
         }
 
-        internal void AbortSubmission() => _field?.AbortSubmission();
+        internal void AbortSubmission()
+        {
+            _field?.AbortSubmission();
+            _particles?.AbortSubmission();
+        }
 
         internal void ReportSubmitted(string pass, Camera camera)
         {
             bool fieldBuilt = _field?.CommitSubmission() ?? false;
+            bool particlesUpdated = _particles?.CommitSubmission() ?? false;
+
             if (!Application.isPlaying)
                 return;
 
@@ -383,6 +414,8 @@ namespace CLAX.Rendering
 
             string lights = IsLit ? _frame.DescribeLights(Prefix) : string.Empty;
             string output = _field?.Describe(fieldBuilt) ?? string.Empty;
+            if (_particles != null)
+                output += _particles.Describe(particlesUpdated);
             if (IsMatched)
             {
                 RenderTexture lit = _targets.L;
@@ -405,6 +438,7 @@ namespace CLAX.Rendering
         {
             _events?.Reset();
             _eventCamera = null;
+            _particles?.Release();
             _targets?.Dispose();
             _targets = null;
             if (disposing)

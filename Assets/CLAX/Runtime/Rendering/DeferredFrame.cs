@@ -16,6 +16,8 @@ namespace CLAX.Rendering
         private static readonly int PointPositionRadius = Shader.PropertyToID("_ClaxPointPositionRadius");
         private static readonly int PointRGB = Shader.PropertyToID("_ClaxPointRGB");
         private static readonly int Planes = Shader.PropertyToID("_ClaxPlanes");
+        private static readonly int ParticleView = Shader.PropertyToID("_ClaxParticleView");
+        private static readonly int LogicalProjection = Shader.PropertyToID("_ClaxLogicalProjection");
 
         private Vector4 _display;
         private Vector4 _depthRows;
@@ -140,6 +142,15 @@ namespace CLAX.Rendering
             block.SetVector(SunRGB, _sunRGB);
             block.SetVector(PointPositionRadius, ArenaPoint.PositionRadius);
             block.SetVector(PointRGB, ArenaPoint.RGB);
+        }
+
+        internal void BindParticles(Camera camera, MaterialPropertyBlock block)
+        {
+            block.SetMatrix(ParticleView, camera.worldToCameraMatrix);
+            block.SetMatrix(LogicalProjection, camera.projectionMatrix);
+            block.SetVector(Display, _display);
+            block.SetVector(DepthRows, _depthRows);
+            block.SetVector(Planes, _planes);
         }
 
         private void SelectSun(CullingResults culling)

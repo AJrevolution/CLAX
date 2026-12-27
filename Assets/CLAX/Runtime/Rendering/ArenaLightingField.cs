@@ -18,10 +18,10 @@ namespace CLAX.Rendering
         private const int GroupsY = (Height + GroupSize - 1) / GroupSize;
 
         private static readonly Vector4 Domain = new Vector4(-12f, -6f, 24f, 12f);
-        private static readonly Vector4 Warm = new Vector4(-2f, -2.5f, 3f, 1f);
-        private static readonly Vector4 WarmRGB = new Vector4(0.94f, 0.28f, 0.06f, 0f);
-        private static readonly Vector4 Cool = new Vector4(2f, -1f, 3f, 1f);
-        private static readonly Vector4 CoolRGB = new Vector4(0.04f, 0.64f, 0.95f, 0f);
+        internal static readonly Vector4 Warm = new Vector4(-2f, -2.5f, 3f, 1f);
+        internal static readonly Vector4 WarmRGB = new Vector4(0.94f, 0.28f, 0.06f, 0f);
+        internal static readonly Vector4 Cool = new Vector4(2f, -1f, 3f, 1f);
+        internal static readonly Vector4 CoolRGB = new Vector4(0.04f, 0.64f, 0.95f, 0f);
 
         private static readonly int OutputId = Shader.PropertyToID("_ClaxFieldOutput");
         private static readonly int TextureId = Shader.PropertyToID("_ClaxArenaField");

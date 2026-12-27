@@ -12,6 +12,7 @@ namespace CLAX.Rendering
         [SerializeField] private Material _gbufferDebugMaterial;
         [SerializeField] private ComputeShader _deferredLightingShader;
         [SerializeField] private ComputeShader _arenaFieldShader;
+        [SerializeField] private ComputeShader _arenaParticlesShader;
 
         [Header("GPU Instances")]
         [SerializeField] private bool _enableGpuInstances;
@@ -31,7 +32,7 @@ namespace CLAX.Rendering
         [SerializeField] private ComputeShader _animationShader;
         [SerializeField] private bool _enableScriptedPulses = true;
         [SerializeField, Range(-1, 127)] private int _animationTickOverride = -1;
-        internal bool EventLitRequested => !_enableNativeSubpassProof && _storedView == StoredGBufferView.EventLit;
+        internal bool EventLitRequested => !_enableNativeSubpassProof && StoredGBuffer.UsesEvents(_storedView);
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal bool StoredRequested => _storedView != StoredGBufferView.Off;
@@ -113,7 +114,8 @@ namespace CLAX.Rendering
                 _enableInstanceCulling, _instanceCullingShader,
                 _enableRigidAnimation, _rigidAnimationClip, _animationTickOverride,
                 _pulseClip, _animationShader, _enableScriptedPulses,
-                _storedView, _gbufferDebugMaterial, _deferredLightingShader, _arenaFieldShader);
+                _storedView, _gbufferDebugMaterial, _deferredLightingShader, _arenaFieldShader,
+                _storedView == StoredGBufferView.ParticleLit ? _arenaParticlesShader : null);
         }
     }
 }

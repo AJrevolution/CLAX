@@ -42,7 +42,7 @@ namespace CLAX.Rendering
             bool enableRigidAnimation, RigidAnimationClip rigidAnimationClip, int animationTickOverride,
             RigidAnimationClip pulseClip, ComputeShader animationShader, bool enableScriptedPulses,
             StoredGBufferView storedView, Material debugMaterial, ComputeShader deferredLightingShader,
-            ComputeShader arenaFieldShader)
+            ComputeShader arenaFieldShader, ComputeShader arenaParticlesShader)
         {
             bool deferred = storedView != StoredGBufferView.Off;
             _diagnosticRequested = deferred || enableNativeSubpassProof;
@@ -54,10 +54,11 @@ namespace CLAX.Rendering
                 _nativeLighting = new NativeDeferredLighting(debugMaterial, instanceCount);
             else if (deferred)
             {
-                if (storedView == StoredGBufferView.EventLit)
+                if (StoredGBuffer.UsesEvents(storedView))
                     _eventSource = GraphicsSettings.currentRenderPipeline as ClaxRenderPipelineAsset;
+
                 _stored = new StoredGBuffer(storedView, debugMaterial, instanceCount, deferredLightingShader,
-                    StoredGBuffer.UsesField(storedView) ? arenaFieldShader : null);
+                    StoredGBuffer.UsesField(storedView) ? arenaFieldShader : null, arenaParticlesShader);
             }
 
             if (enableGpuInstances && instanceCount != 0)
