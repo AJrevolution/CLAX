@@ -130,15 +130,16 @@ namespace CLAX.Rendering
 
         private void HandleSuspension(bool wasSuspended)
         {
-            if (wasSuspended == Suspended || !isActiveAndEnabled || !EventRequested)
+            if (wasSuspended == Suspended || !isActiveAndEnabled)
                 return;
-
-            _waitForRelease = true;
-            _resumeFrame = Time.frameCount;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (Suspended)
                 _arena?.Suspend(_paused ? "application paused" : "focus lost", false);
 #endif
+            if (!EventRequested)
+                return;
+            _waitForRelease = true;
+            _resumeFrame = Time.frameCount;
             ResetOwner(!Suspended);
         }
 
@@ -256,15 +257,42 @@ namespace CLAX.Rendering
             ApplyPreset(_activePreset == Preset.Reference ? Preset.Overview : Preset.Reference);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private bool _arenaShot;
+
+        internal StadiumView Stadium => _arena?.Stadium;
+        internal ArenaShot CurrentShot => _arenaShot ? ArenaShot.Arena :
+            IsOverview ? ArenaShot.Overview : ArenaShot.Reference;
+
+        internal void SelectShot(ArenaShot shot)
+        {
+            if (shot != ArenaShot.Arena)
+            {
+                SelectOverview(shot == ArenaShot.Overview);
+                return;
+            }
+
+            SetView(new Vector3(0f, 7f, -14f), new Vector3(0f, 1.4f, 0f), 48f);
+            _arenaShot = true;
+        }
+#endif
+
         private void ApplyPreset(Preset preset)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _arenaShot = false;
+#endif
             _activePreset = preset;
             bool overview = preset == Preset.Overview;
             var eye = overview ? new Vector3(0f, 14f, -14f) : new Vector3(1.5f, 5f, -7.4f);
             var target = overview ? new Vector3(0f, 0.5f, 0f) : new Vector3(0f, 0.65f, -1.45f);
+            SetView(eye, target, overview ? 46f : 44f);
+        }
 
+        private void SetView(Vector3 eye, Vector3 target, float fieldOfView)
+        {
             _camera.orthographic = false;
-            _camera.fieldOfView = overview ? 46f : 44f;
+            _camera.fieldOfView = fieldOfView;
             _camera.nearClipPlane = 0.3f;
             _camera.farClipPlane = 100f;
             transform.SetPositionAndRotation(eye, Quaternion.LookRotation(target - eye, Vector3.up));

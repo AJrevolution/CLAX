@@ -118,7 +118,7 @@ namespace CLAX.Rendering
         }
 
         internal bool ScenarioControl(Camera camera, DiagnosticCameraPresets presets,
-            ArenaScenario.Request request, ArenaScenario.Workload work, bool overview,
+            ArenaScenario.Request request, ArenaScenario.Selection selection,
             string reason, out ArenaScenario.Status status)
         {
             status = default;
@@ -127,7 +127,7 @@ namespace CLAX.Rendering
                 presets.gameObject != camera.gameObject || _stored.Scenario.OtherCamera(camera))
                 return false;
 
-            status = _stored.Scenario.Control(camera, presets, request, work, overview,
+            status = _stored.Scenario.Control(camera, presets, request, selection,
                 ScenarioBlock(camera), reason);
             return true;
         }

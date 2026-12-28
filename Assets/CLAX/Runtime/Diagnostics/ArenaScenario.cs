@@ -21,33 +21,62 @@ namespace CLAX.Rendering
         private static readonly Ages Idle = new Ages(ArenaFieldEvents.Inactive, ArenaFieldEvents.Inactive);
         private static long s_sequence;
 
-        private static readonly ProfilerMarker QuietRef = new ProfilerMarker("CLAX Demo Begin Quiet REF");
-        private static readonly ProfilerMarker QuietOvr = new ProfilerMarker("CLAX Demo Begin Quiet OVR");
-        private static readonly ProfilerMarker FieldRef = new ProfilerMarker("CLAX Demo Begin Field REF");
-        private static readonly ProfilerMarker FieldOvr = new ProfilerMarker("CLAX Demo Begin Field OVR");
-        private static readonly ProfilerMarker BurstRef = new ProfilerMarker("CLAX Demo Begin Burst REF");
-        private static readonly ProfilerMarker BurstOvr = new ProfilerMarker("CLAX Demo Begin Burst OVR");
+        static ArenaScenario() { }
+
+        private static readonly ProfilerMarker[] Starts =
+        {
+            new ProfilerMarker("CLAX Demo Begin Quiet REF"),
+            new ProfilerMarker("CLAX Demo Begin Quiet OVR"),
+            new ProfilerMarker("CLAX Demo Begin Quiet ARN"),
+            new ProfilerMarker("CLAX Demo Begin Field REF"),
+            new ProfilerMarker("CLAX Demo Begin Field OVR"),
+            new ProfilerMarker("CLAX Demo Begin Field ARN"),
+            new ProfilerMarker("CLAX Demo Begin Burst REF"),
+            new ProfilerMarker("CLAX Demo Begin Burst OVR"),
+            new ProfilerMarker("CLAX Demo Begin Burst ARN"),
+            new ProfilerMarker("CLAX Demo Begin Quiet REF Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Quiet OVR Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Quiet ARN Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Field REF Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Field OVR Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Field ARN Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Burst REF Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Burst OVR Stadium"),
+            new ProfilerMarker("CLAX Demo Begin Burst ARN Stadium")
+        };
+
         private static readonly ProfilerMarker End = new ProfilerMarker("CLAX Demo End");
         private static readonly ProfilerMarker Abort = new ProfilerMarker("CLAX Demo Abort");
 
+        internal struct Selection
+        {
+            internal Workload Work;
+            internal ArenaEnvironment Environment;
+            internal ArenaShot Shot;
+        }
+
         internal readonly struct Plan
         {
-            internal const string Environment = "Classic";
             internal const string Movement = "Classic";
             internal const string Lighting = "Classic";
-            internal const bool Crowd = false;
             internal readonly long Number;
             internal readonly Workload Work;
-            internal readonly bool Overview;
+            internal readonly ArenaEnvironment Environment;
+            internal readonly ArenaShot Shot;
+            internal readonly int Baked;
             internal readonly Operation Action;
-            internal string View => Overview ? "OVR" : "REF";
+            internal string View => Shot == ArenaShot.Arena ? "ARN" :
+                Shot == ArenaShot.Overview ? "OVR" : "REF";
+            internal string Crowd => Environment == ArenaEnvironment.Stadium ? "Static" : "Off";
 
-            internal Plan(long number, Workload work, bool overview, Operation action)
+            internal Plan(long number, Selection selection, Operation action, int baked)
             {
                 Number = number;
-                Work = work;
-                Overview = overview;
+                Work = selection.Work;
+                Environment = selection.Environment;
+                Shot = selection.Shot;
                 Action = action;
+                Baked = baked;
             }
         }
 
@@ -142,6 +171,7 @@ namespace CLAX.Rendering
         private State _state;
         private Camera _target;
         private DiagnosticCameraPresets _presets;
+        private StadiumView _venue;
         private Setup _prepared, _latest, _frozen;
         private string _pass, _armedPass, _id, _last, _fault;
         private Plan _plan;
@@ -170,15 +200,15 @@ namespace CLAX.Rendering
         {
             if (!camera || camera != _target || !camera.isActiveAndEnabled)
                 return "Camera unavailable";
-            if (!_presets || !_presets.isActiveAndEnabled || _presets.IsOverview != _plan.Overview ||
-                camera.gameObject.scene != _scene)
-                return "Camera owner changed";
+            if (!_presets || !_presets.isActiveAndEnabled || _presets.CurrentShot != _plan.Shot ||
+                camera.gameObject.scene != _scene || _venue == null || _presets.Stadium != _venue)
+                return "Camera or venue owner changed";
             if (camera.pixelWidth != _frozen.Width || camera.pixelHeight != _frozen.Height)
                 return "Size changed";
             if (camera.cullingMask != _mask || !camera.worldToCameraMatrix.Equals(_view) ||
                 !camera.projectionMatrix.Equals(_projection))
                 return "View or projection changed";
-            return null;
+            return _venue.Check(_plan.Environment, true);
         }
 
         private static bool Finite(double time) => !double.IsNaN(time) && !double.IsInfinity(time);
@@ -204,7 +234,7 @@ namespace CLAX.Rendering
         }
 
         internal Status Control(Camera camera, DiagnosticCameraPresets presets, Request request,
-            Workload work, bool overview, string blocked, string reason)
+            Selection selection, string blocked, string reason)
         {
             int frame = Time.frameCount;
             double now = Time.unscaledTimeAsDouble;
@@ -227,13 +257,17 @@ namespace CLAX.Rendering
                 {
                     if (request == Request.Open && !Owns)
                         Hold(true);
-                    else if (_state == State.Panel && (request == Request.Preview || request == Request.Run))
-                        Arm(camera, presets, work, overview, request == Request.Run, now);
+                    else if (_state == State.Panel && (request == Request.Preview || request == Request.Run) &&
+                        presets.Stadium != null && presets.Stadium.Check(selection.Environment, false) == null)
+                        Arm(camera, presets, selection, request == Request.Run, now);
                 }
             }
 
-            return new Status(_state == State.Panel, Running, _latest,
-                CanStart(camera, frame, blocked), _last);
+            string unavailable = CanStart(camera, frame, blocked);
+            if (_state == State.Panel && unavailable == null)
+                unavailable = presets.Stadium == null ? "Venue owner unavailable" :
+                    presets.Stadium.Check(selection.Environment, false);
+            return new Status(_state == State.Panel, Running, _latest, unavailable, _last);
         }
 
         private string CanStart(Camera camera, int frame, string blocked)
@@ -257,23 +291,21 @@ namespace CLAX.Rendering
             _manual.Reset();
             _candidate = null;
             _presets = null;
+            _venue = null;
             _plan = default;
             _confirmed = -1;
         }
 
-        private void Arm(Camera camera, DiagnosticCameraPresets presets, Workload work,
-            bool overview, bool timed, double now)
+        private void Arm(Camera camera, DiagnosticCameraPresets presets, Selection selection,
+            bool timed, double now)
         {
             _manual.Reset();
             _candidate = null;
-            _plan = new Plan(++s_sequence, work, overview, timed ? Operation.Run : Operation.Preview);
-            _id = $"{work}-{_plan.View}-R{_plan.Number:D3}";
             _presets = presets;
-            presets.SelectOverview(overview);
-            _view = camera.worldToCameraMatrix;
-            _projection = camera.projectionMatrix;
-            _mask = camera.cullingMask;
-            _scene = camera.gameObject.scene;
+            _venue = presets.Stadium;
+            int baked = selection.Environment == ArenaEnvironment.Stadium ? _venue.Baked : 0;
+            _plan = new Plan(++s_sequence, selection, timed ? Operation.Run : Operation.Preview, baked);
+            _id = $"{_plan.Environment}-{_plan.Work}-{_plan.View}-R{_plan.Number:D3}";
             _frozen = _latest;
             _armedPass = _pass;
             _lastTime = _armedAt = now;
@@ -282,6 +314,33 @@ namespace CLAX.Rendering
             _lastTick = _firstAnimation = -1;
             _state = State.Arming;
             LogConfiguration();
+
+            ArenaShot old = presets.CurrentShot;
+            string failure;
+            try
+            {
+                failure = _venue.Apply(_plan.Environment);
+                if (failure == null)
+                {
+                    presets.SelectShot(_plan.Shot);
+                    _view = camera.worldToCameraMatrix;
+                    _projection = camera.projectionMatrix;
+                    _mask = camera.cullingMask;
+                    _scene = camera.gameObject.scene;
+                    failure = CameraFault(camera);
+                }
+            }
+            catch (Exception error)
+            {
+                failure = error.Message;
+            }
+            if (failure == null)
+                return;
+
+            _venue.Hide();
+            if (presets && camera)
+                presets.SelectShot(old);
+            Fail(failure);
         }
 
         internal void Stage(Camera camera, Setup setup, string blocked)
@@ -424,11 +483,9 @@ namespace CLAX.Rendering
 
         private ProfilerMarker BeginMarker()
         {
-            if (_plan.Work == Workload.Quiet)
-                return _plan.Overview ? QuietOvr : QuietRef;
-            if (_plan.Work == Workload.Field)
-                return _plan.Overview ? FieldOvr : FieldRef;
-            return _plan.Overview ? BurstOvr : BurstRef;
+            int venue = _plan.Environment == ArenaEnvironment.Stadium ? 9 : 0;
+            int shot = _plan.Shot == ArenaShot.Arena ? 2 : _plan.Shot == ArenaShot.Overview ? 1 : 0;
+            return Starts[venue + 3 * (int)_plan.Work + shot];
         }
 
         private static void Mark(ProfilerMarker marker)
@@ -444,8 +501,8 @@ namespace CLAX.Rendering
         {
             BenchmarkSettings a = _frozen.Agents;
             Debug.Log($"[CLAX][Demo] ID={_id} Action={_plan.Action} Mode=13 Workload={_plan.Work} " +
-                $"Camera={_plan.View} Environment={Plan.Environment} Movement={Plan.Movement} " +
-                $"Lighting={Plan.Lighting} Crowd={(Plan.Crowd ? "On" : "Off")} " +
+                $"Camera={_plan.View} Environment={_plan.Environment} Movement={Plan.Movement} " +
+                $"Lighting={Plan.Lighting} Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} " +
                 $"Size={_frozen.Width}x{_frozen.Height} Requested={a.Count} Pass={_armedPass} " +
                 $"Culling={a.Culling} Motion={a.Motion} Rigid={a.Rigid} Pulses={a.Pulses} " +
                 $"Override={a.Tick} Capacity={_frozen.Capacity} Field={_frozen.Field} Depth={_frozen.Depth}");
@@ -464,8 +521,10 @@ namespace CLAX.Rendering
                 ? (stop - _beginTime).ToString("F3", CultureInfo.InvariantCulture) : "NA";
             string detail = complete ? (preview ? "Preview complete" : $"Complete � {window} s")
                 : $"{result} � {reason}";
-            _last = $"{_plan.Work} � {_plan.View} � {detail}";
+            _last = $"{_plan.Environment} | {_plan.Work} | {_plan.View} | {detail}";
             Debug.Log($"[CLAX][Demo] ID={_id} Result={result} Reason={reason ?? "None"} " +
+                $"Environment={_plan.Environment} Camera={_plan.View} Workload={_plan.Work} " +
+                $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={_frozen.Agents.Count} " +
                 $"BeginFrame={Number(_beginFrame)} EndFrame={Number(complete && !preview ? Time.frameCount : -1)} " +
                 $"WindowSeconds={window} ElapsedSeconds={seconds} LastTick={Number(_lastTick)} " +
                 $"FirstAnimationTick={Number(_firstAnimation)} LastCycle={Number(_cycle)}");
