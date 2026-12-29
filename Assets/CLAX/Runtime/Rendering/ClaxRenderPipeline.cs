@@ -26,6 +26,8 @@ namespace CLAX.Rendering
         private readonly GpuInstanceRenderer _gpuInstances;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private static readonly int RiseLeftId = Shader.PropertyToID("_ClaxRiseLeft");
+        private static readonly int RiseRightId = Shader.PropertyToID("_ClaxRiseRight");
         internal static long LastGeneration { get; private set; }
         internal long Generation { get; } = ++LastGeneration;
         internal ClaxRenderPipelineAsset Source { get; private set; }
@@ -68,6 +70,10 @@ namespace CLAX.Rendering
                     enableInstanceCulling, instanceCullingShader,
                     enableRigidAnimation, rigidAnimationClip, animationTickOverride,
                     pulseClip, animationShader, enableScriptedPulses);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_stored?.Scenario != null)
+                _gpuInstances?.RequestDuel();
+#endif
         }
 
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
@@ -79,7 +85,7 @@ namespace CLAX.Rendering
                 {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     if (camera && camera.cameraType == CameraType.Game &&
-                        _stored?.Scenario != null && _stored.Scenario.OtherCamera(camera))
+                        _stored?.Scenario != null && !_stored.Scenario.ClaimCamera(camera))
                         continue;
 #endif
                     if (SupportsCamera(camera))
@@ -114,7 +120,8 @@ namespace CLAX.Rendering
             if (_gpuInstances == null || !_gpuInstances.BenchmarkIndirect ||
                 !_gpuInstances.BenchmarkSettings.Matches(Source.Snapshot))
                 return "Agent settings unavailable";
-            return null;
+            return _stored?.Scenario != null && _stored.Scenario.DuelActive
+                ? _gpuInstances.DuelBlock : null;
         }
 
         internal bool ScenarioControl(Camera camera, DiagnosticCameraPresets presets,
@@ -122,13 +129,23 @@ namespace CLAX.Rendering
             string reason, out ArenaScenario.Status status)
         {
             status = default;
+        
             if (disposed || _stored?.Scenario == null || !presets || !camera ||
                 !ReferenceEquals(RenderPipelineManager.currentPipeline, this) ||
                 presets.gameObject != camera.gameObject || _stored.Scenario.OtherCamera(camera))
                 return false;
-
+        
+            string duelBlock = null;
+        
+            if (selection.Movement == ArenaScenario.Formation.Duel &&
+                !_stored.Scenario.DuelActive)
+                duelBlock = _gpuInstances == null
+                    ? "Duel requires GPU instances"
+                    : _gpuInstances.DuelBlock;
+        
             status = _stored.Scenario.Control(camera, presets, request, selection,
-                ScenarioBlock(camera), reason);
+                ScenarioBlock(camera), duelBlock, reason);
+        
             return true;
         }
 #endif
@@ -208,21 +225,32 @@ namespace CLAX.Rendering
                     _stored.TryPrepare(camera, _gpuInstances, cullingResults);
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (stored && _stored.Scenario != null && Application.isPlaying &&
-                    (_stored.Scenario.Owns || camera.CompareTag("MainCamera")))
+                ArenaScenario scenario = stored && Application.isPlaying ? _stored.Scenario : null;
+                ArenaScenario.Sample? candidate = null;
+                if (scenario != null && (scenario.Owns || camera.CompareTag("MainCamera")))
                 {
                     BenchmarkSettings settings = _gpuInstances != null
                         ? _gpuInstances.BenchmarkSettings : default;
                     _stored.StageScenario(camera, settings, ScenarioBlock(camera));
+                    candidate = scenario.PreparedSample();
                 }
 #endif
-
                 context.SetupCameraProperties(camera);
                 GpuInstanceRenderer.Submission submission = default;
                 bool prepare = eligible && _gpuInstances != null;
                 executingInstances = (native || stored) && prepare;
-                bool recordedInstances = prepare &&
-                    _gpuInstances.TryPrepareFrame(camera, _commands, out submission);
+                bool recordedInstances = prepare && _gpuInstances.TryPrepareFrame(camera, _commands,
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    candidate,
+#endif
+                    out submission);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (recordedInstances && submission.duelError != null)
+                {
+                    scenario.RejectCandidate(submission.duelError);
+                    candidate = scenario.Candidate;
+                }
+#endif
                 if (prepare && !recordedInstances)
                 {
                     const string reason = "Agent preparation failed. Check the instance diagnostic.";
@@ -272,7 +300,23 @@ namespace CLAX.Rendering
 
                 if (hasCullingParameters)
                 {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    bool bindCrowd = _stored?.Scenario != null;
+                    if (bindCrowd)
+                    {
+                        DuelScore.Crowd(stored ? candidate : null, out Vector4 left, out Vector4 right);
+                        _commands.SetGlobalVector(RiseLeftId, left);
+                        _commands.SetGlobalVector(RiseRightId, right);
+                    }
+#endif
                     _commands.DrawRendererList(opaqueList);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    if (bindCrowd)
+                    {
+                        _commands.SetGlobalVector(RiseLeftId, Vector4.zero);
+                        _commands.SetGlobalVector(RiseRightId, Vector4.zero);
+                    }
+#endif
                     if (recordedInstances)
                         _gpuInstances.RecordDraw(_commands, deferred, ref submission);
 

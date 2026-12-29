@@ -108,7 +108,7 @@ namespace CLAX.Rendering
             return _materials.Count == 1 && _materials[0] == _material;
         }
 
-        internal string Check(ArenaEnvironment environment, bool applied)
+        internal string Check(ArenaEnvironment environment, bool applied, bool requireWave = false)
         {
             if (_conflict != null)
                 return _conflict;
@@ -137,6 +137,8 @@ namespace CLAX.Rendering
                 return "Check stadium structure";
             if (Baked == 0 || !ValidPart(_seats, _seatFilter, _audience))
                 return "Check stadium audience";
+            if (requireWave && !StadiumBinding.SupportsWave(_audience))
+                return "Refresh Stadium Audience for Duel";
             return null;
         }
 

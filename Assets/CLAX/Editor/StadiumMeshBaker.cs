@@ -19,6 +19,65 @@ namespace CLAX.Editor
         private readonly List<int> _indices = new List<int>();
         private Vector3 _origin, _along, _back;
         private int _count;
+        private readonly List<Vector3> _wave = new List<Vector3>();
+
+        [MenuItem("CLAX/Assets/Refresh Stadium Audience")]
+        private static void RefreshAudience()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Exit Play Mode before refreshing.");
+            RequireDeckMaterial();
+            Mesh current = Existing(AudiencePath, "StadiumAudience");
+            if (StadiumBinding.Seats(current) != 192 || !current.isReadable)
+                throw new InvalidOperationException("Restore the readable StadiumAudience asset.");
+
+            var seats = new StadiumMeshBaker();
+            seats.BuildAudience();
+            Mesh next = seats.Finish("StadiumAudience");
+            try
+            {
+                CheckStaticData(current, next);
+                Mesh saved = Store(next, current, AudiencePath);
+                seats.VerifyWave(saved);
+                Debug.Log("StadiumAudience refreshed. 192 spectators, 8 sections.", saved);
+            }
+            finally
+            {
+                if (!EditorUtility.IsPersistent(next))
+                    UnityEngine.Object.DestroyImmediate(next);
+            }
+        }
+
+        private static void CheckStaticData(Mesh current, Mesh next)
+        {
+            Vector3[] p = current.vertices, q = next.vertices;
+            Vector3[] n = current.normals, m = next.normals;
+            Color[] a = current.colors, b = next.colors;
+            for (int i = 0; i < p.Length; i++)
+                if (!p[i].Equals(q[i]) || !n[i].Equals(m[i]) ||
+                    a[i].r != b[i].r || a[i].g != b[i].g || a[i].b != b[i].b)
+                    throw new InvalidOperationException($"Audience geometry changed at vertex {i}.");
+
+            int[] before = current.GetIndices(0), after = next.GetIndices(0);
+            for (int i = 0; i < before.Length; i++)
+                if (before[i] != after[i])
+                    throw new InvalidOperationException($"Audience index changed at {i}.");
+        }
+
+        private void VerifyWave(Mesh mesh)
+        {
+            if (_count != 192 || !StadiumBinding.SupportsWave(mesh) ||
+                mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord0) != VertexAttributeFormat.Float32)
+                throw new InvalidOperationException("Invalid audience streams or bounds.");
+            var uv = new List<Vector3>(mesh.vertexCount);
+            mesh.GetUVs(0, uv);
+            Color[] colors = mesh.colors;
+            if (uv.Count != mesh.vertexCount || colors.Length != uv.Count)
+                throw new InvalidOperationException("Incomplete audience attributes.");
+            for (int i = 0; i < uv.Count; i++)
+                if (!uv[i].Equals(_wave[i]) || colors[i].a != 0f)
+                    throw new InvalidOperationException($"Invalid audience tag or UV at {i}.");
+        }
 
         [MenuItem("CLAX/Assets/Bake Stadium")]
         private static void Bake()
@@ -104,7 +163,9 @@ namespace CLAX.Editor
         private Mesh Finish(string label)
         {
             int count = _vertices.Count;
-            if (count == 0 || count > ushort.MaxValue || _colors.Count != count ||
+            bool audience = label == "StadiumAudience";
+            if (_wave.Count != (audience ? count : 0) ||
+                count == 0 || count > ushort.MaxValue || _colors.Count != count ||
                 _normals.Count != count || _indices.Count == 0 || _indices.Count % 3 != 0)
                 throw new InvalidOperationException("Invalid streams in " + label);
 
@@ -114,7 +175,8 @@ namespace CLAX.Editor
                 Color c = _colors[i];
                 if (!(p.sqrMagnitude < float.PositiveInfinity &&
                     Mathf.Abs(_normals[i].sqrMagnitude - 1f) < 0.00001f &&
-                    c.r >= 0 && c.r <= 1 && c.g >= 0 && c.g <= 1 && c.b >= 0 && c.b <= 1 && c.a == 1))
+                    c.r >= 0 && c.r <= 1 && c.g >= 0 && c.g <= 1 && c.b >= 0 && c.b <= 1 &&
+                    c.a == (audience ? 0f : 1f)))
                     throw new InvalidOperationException($"{label} invalid vertex {i}");
             }
             for (int i = 0; i < _indices.Count; i += 3)
@@ -134,6 +196,8 @@ namespace CLAX.Editor
                 mesh.SetVertices(_vertices);
                 mesh.SetNormals(_normals);
                 mesh.SetColors(_colors);
+                if (audience)
+                    mesh.SetUVs(0, _wave);
                 mesh.subMeshCount = 1;
                 mesh.SetTriangles(_indices, 0, true);
                 Bounds bounds = mesh.bounds;
@@ -141,7 +205,16 @@ namespace CLAX.Editor
                 foreach (Vector3 p in _vertices)
                     if (!bounds.Contains(p))
                         throw new InvalidOperationException("Invalid bounds in " + label);
+                if (audience)
+                {
+                    bounds.SetMinMax(bounds.min, bounds.max + Vector3.up * 0.182f);
+                    SubMeshDescriptor sub = mesh.GetSubMesh(0);
+                    sub.bounds = bounds;
+                    mesh.SetSubMesh(0, sub, MeshUpdateFlags.DontRecalculateBounds);
+                }
                 mesh.bounds = bounds;
+                if (audience)
+                    VerifyWave(mesh);
                 return mesh;
             }
             catch
@@ -321,6 +394,7 @@ namespace CLAX.Editor
             int body = variant > 8 ? accent : armor;
             float chin = height - 0.113f;
             float collar = chin - 0.087f;
+            int first = _vertices.Count;
             Band(foot, 0, collar, 0.096f, width, 0.093f, body, true);
             Band(foot, collar, chin, 0.063f, 0.063f, 0.056f, 0x121D2D, false);
 
@@ -340,6 +414,28 @@ namespace CLAX.Editor
             Face(center, helmet, l - up, l + up, l + up + d, l - up + d);
             Face(center, helmet, r - up, r + up, r + up + d, r - up + d);
             Face(center, armor, l - up + d, l + up + d, r + up + d, r - up + d);
+
+            if (_wave.Count != first || _vertices.Count - first != StadiumBinding.SeatVertices ||
+                !(collar > 0f))
+                throw new InvalidOperationException($"Invalid audience span for seat {id}.");
+
+            int feet = 0;
+            for (int i = first; i < _vertices.Count; i++)
+            {
+                bool torso = i - first < 16;
+                bool footRing = torso && Mathf.Approximately(_vertices[i].y, foot.y);
+                if (footRing)
+                    feet++;
+                else if (torso && !Mathf.Approximately(_vertices[i].y, foot.y + collar))
+                    throw new InvalidOperationException($"Unexpected collar for seat {id}.");
+
+                _wave.Add(new Vector3(1 + id / 24, footRing ? 0f : 1f, torso ? 1f / collar : 0f));
+                Color color = _colors[i];
+                color.a = 0f;
+                _colors[i] = color;
+            }
+            if (feet != 8)
+                throw new InvalidOperationException($"Invalid foot ring for seat {id}.");
         }
 
         // The tread closes the torso base. Both neck caps are buried.

@@ -1,4 +1,5 @@
 #pragma kernel UpdateInstances
+#pragma kernel BuildDuelFormation
 
 #include "../InstanceData.hlsl"
 
@@ -33,4 +34,32 @@ void UpdateInstances(uint3 dispatchThreadID : SV_DispatchThreadID)
     instance.rotation = normalize(MultiplyQuaternions(yaw, instance.rotation));
 
     _Instances[index] = instance;
+}
+
+float4 _DuelRanks[4];
+
+[numthreads(64, 1, 1)]
+void BuildDuelFormation(uint3 dispatchThreadID : SV_DispatchThreadID)
+{
+    uint id = dispatchThreadID.x;
+    if (id >= _LogicalCount)
+        return;
+
+    InstanceData root = _RestInstances[id];
+    float restX = root.positionScale.x;
+    int rank = (int) round(abs(restX) * 0.5) - 1;
+    if (rank >= 0 && rank < 4)
+    {
+        float4 pair = _DuelRanks[rank];
+        float2 delta = restX < 0.0 ? pair.xy : pair.zw;
+        if (any(delta != 0.0))
+        {
+            float side = sign(restX);
+            root.positionScale.x = restX - side * delta.x;
+            float halfYaw = radians(side * delta.y) * 0.5;
+            float4 yaw = float4(0.0, sin(halfYaw), 0.0, cos(halfYaw));
+            root.rotation = normalize(MultiplyQuaternions(yaw, root.rotation));
+        }
+    }
+    _Instances[id] = root;
 }

@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 
 namespace CLAX.Rendering
 {
-    internal sealed class GpuInstanceRenderer : IDisposable
+    internal sealed partial class GpuInstanceRenderer : IDisposable
     {
         private const string Prefix = "[CLAX][Instances]";
         private const int Stride = 48;
@@ -178,9 +178,17 @@ namespace CLAX.Rendering
             internal string passName;
             internal bool recordedMotion;
             internal RigidAnimationPlayback.Step animation;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            internal GraphicsBuffer roots;
+            internal string duelError;
+#endif
         }
 
-        public bool TryPrepareFrame(Camera camera, CommandBuffer commands, out Submission submission)
+        public bool TryPrepareFrame(Camera camera, CommandBuffer commands,
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            ArenaScenario.Sample? candidate,
+#endif
+        out Submission submission)
         {
             submission = default;
             if (!EnsureReady())
@@ -189,12 +197,27 @@ namespace CLAX.Rendering
             if (_enableCulling)
                 PackFrustumPlanes(camera);
 
-            submission.recordedMotion = TryRecordMotion(commands);
+            GraphicsBuffer roots = _buffer;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (candidate.HasValue && candidate.Value.Moves)
+            {
+                submission.duelError = RecordDuel(commands, candidate.Value.Local);
+                if (submission.duelError == null)
+                    roots = _duelOutput;
+            }
+            else
+#endif
+            {
+                submission.recordedMotion = TryRecordMotion(commands);
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            submission.roots = roots;
+#endif
             if (_animation != null)
                 submission.animation = _animation.Record(commands);
-
             if (_enableCulling)
-                RecordCulling(commands);
+                RecordCulling(commands, roots);
 
             return true;
         }
@@ -268,11 +291,11 @@ namespace CLAX.Rendering
             }
         }
 
-        private void RecordCulling(CommandBuffer commands)
+        private void RecordCulling(CommandBuffer commands, GraphicsBuffer roots)
         {
             commands.BeginSample("CLAX Instance Culling");
             commands.SetBufferCounterValue(_visibleIndices, 0u);
-            commands.SetComputeBufferParam(_cullingShader, _cullingKernel, InstancesId, _buffer);
+            commands.SetComputeBufferParam(_cullingShader, _cullingKernel, InstancesId, roots);
             commands.SetComputeBufferParam(_cullingShader, _cullingKernel, VisibleIndicesId, _visibleIndices);
             commands.SetComputeIntParam(_cullingShader, LogicalCountId, _count);
             commands.SetComputeVectorArrayParam(_cullingShader, FrustumPlanesId, _packedPlanes);
@@ -285,6 +308,26 @@ namespace CLAX.Rendering
         public void RecordDraw(CommandBuffer commands, bool stored, ref Submission submission)
         {
             submission.passName = stored ? StoredPassName : DrawPassName;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_duelRequested)
+            {
+                try
+                {
+                    _properties.SetBuffer(InstancesId, submission.roots);
+                    DrawInstances(commands, stored);
+                }
+                finally
+                {
+                    _properties.SetBuffer(InstancesId, _buffer);
+                }
+                return;
+            }
+#endif
+            DrawInstances(commands, stored);
+        }
+
+        private void DrawInstances(CommandBuffer commands, bool stored)
+        {
             if (_useIndirect)
             {
                 commands.DrawMeshInstancedIndirect(
@@ -503,6 +546,9 @@ namespace CLAX.Rendering
                 }
 
                 _animation?.Initialize(_properties);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                InitializeDuel();
+#endif
 
                 return true;
             }
@@ -671,6 +717,10 @@ namespace CLAX.Rendering
                 _properties = null;
             }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            ReleaseDuel();
+            _duelFailure = null;
+#endif
             _animation?.Dispose();
             _animation = null;
             _visibleIndices?.Dispose();

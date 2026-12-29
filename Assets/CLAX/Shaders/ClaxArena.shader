@@ -70,15 +70,39 @@ Shader "CLAX/Arena"
             #include "UnityCG.cginc"
             #include "ClaxGBuffer.hlsl"
 
+            float4 _ClaxRiseLeft;
+            float4 _ClaxRiseRight;
+
             struct DeckInput
             {
                 float3 positionOS : POSITION;
                 float3 normalOS : NORMAL;
                 float4 color : COLOR;
+                float3 wave : TEXCOORD0;
             };
 
             StoredVertex StoredDeckVert(DeckInput input)
             {
+                if (input.color.a == 0.0)
+                {
+                    float code = input.wave.x;
+                    if (code >= 1.0 && code <= 8.0 && code == floor(code))
+                    {
+                        uint section = (uint)code - 1u;
+                        float4 bank = section < 4u ? _ClaxRiseLeft : _ClaxRiseRight;
+                        float rise = bank[section & 3u];
+                        if (rise > 0.0)
+                        {
+                            input.positionOS.y += rise * input.wave.y;
+                            if (input.wave.z > 0.0)
+                            {
+                                input.normalOS.y /= 1.0 + rise * input.wave.z;
+                                input.normalOS = normalize(input.normalOS);
+                            }
+                        }
+                    }
+                }
+
                 float3 world = mul(unity_ObjectToWorld, float4(input.positionOS, 1.0)).xyz;
                 return ProjectStored(world, UnityObjectToWorldNormal(input.normalOS), input.color.rgb);
             }
