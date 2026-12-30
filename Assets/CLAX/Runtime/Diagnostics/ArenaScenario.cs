@@ -24,45 +24,38 @@ namespace CLAX.Rendering
 
         static ArenaScenario() { }
 
-        private static readonly ProfilerMarker[] Starts =
+        private static readonly ProfilerMarker[] Starts = BuildStarts();
+
+        private static ProfilerMarker[] BuildStarts()
         {
-            new ProfilerMarker("CLAX Demo Begin Quiet REF"),
-            new ProfilerMarker("CLAX Demo Begin Quiet OVR"),
-            new ProfilerMarker("CLAX Demo Begin Quiet ARN"),
-            new ProfilerMarker("CLAX Demo Begin Field REF"),
-            new ProfilerMarker("CLAX Demo Begin Field OVR"),
-            new ProfilerMarker("CLAX Demo Begin Field ARN"),
-            new ProfilerMarker("CLAX Demo Begin Burst REF"),
-            new ProfilerMarker("CLAX Demo Begin Burst OVR"),
-            new ProfilerMarker("CLAX Demo Begin Burst ARN"),
-            new ProfilerMarker("CLAX Demo Begin Quiet REF Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Quiet OVR Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Quiet ARN Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Field REF Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Field OVR Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Field ARN Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Burst REF Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Burst OVR Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Burst ARN Stadium"),
-            new ProfilerMarker("CLAX Demo Begin Quiet REF Duel"),
-            new ProfilerMarker("CLAX Demo Begin Quiet OVR Duel"),
-            new ProfilerMarker("CLAX Demo Begin Quiet ARN Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field REF Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field OVR Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field ARN Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst REF Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst OVR Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst ARN Duel"),
-            new ProfilerMarker("CLAX Demo Begin Quiet REF Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Quiet OVR Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Quiet ARN Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field REF Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field OVR Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Field ARN Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst REF Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst OVR Stadium Duel"),
-            new ProfilerMarker("CLAX Demo Begin Burst ARN Stadium Duel")
-        };
+            string[] looks = { "", " Foundry", " Moonlit", " FinalRound" };
+            string[] workloads = { "Quiet", "Field", "Burst" };
+            string[] shots = { "REF", "OVR", "ARN" };
+            var markers = new ProfilerMarker[144];
+#if UNITY_EDITOR
+            var names = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+#endif
+            int slot = 0;
+            foreach (string look in looks)
+            for (int duel = 0; duel < 2; duel++)
+            for (int stadium = 0; stadium < 2; stadium++)
+            foreach (string work in workloads)
+            foreach (string shot in shots)
+            {
+                string name = $"CLAX Demo Begin {work} {shot}" +
+                    (stadium == 1 ? " Stadium" : "") + (duel == 1 ? " Duel" : "") + look;
+#if UNITY_EDITOR
+                if (!names.Add(name))
+                    throw new InvalidOperationException($"Duplicate marker {name}");
+#endif
+                markers[slot++] = new ProfilerMarker(name);
+            }
+#if UNITY_EDITOR
+            if (slot != 144 || names.Count != 144)
+                throw new InvalidOperationException("Incomplete scenario marker table.");
+#endif
+            return markers;
+        }
 
         private static readonly ProfilerMarker End = new ProfilerMarker("CLAX Demo End");
         private static readonly ProfilerMarker Abort = new ProfilerMarker("CLAX Demo Abort");
@@ -73,6 +66,7 @@ namespace CLAX.Rendering
             internal ArenaEnvironment Environment;
             internal ArenaShot Shot;
             internal Formation Movement;
+            internal LightingLook Look;
         }
 
         internal readonly struct Plan
@@ -81,7 +75,7 @@ namespace CLAX.Rendering
             internal bool Duel => Movement == Formation.Duel;
             internal bool Wave => Duel && Environment == ArenaEnvironment.Stadium && Work != Workload.Quiet;
             internal int Score => Duel ? DuelScore.Revision : 0;
-            internal const string Lighting = "Classic";
+            internal readonly LightingLook Look;
             internal readonly long Number;
             internal readonly Workload Work;
             internal readonly ArenaEnvironment Environment;
@@ -100,6 +94,7 @@ namespace CLAX.Rendering
                 Environment = selection.Environment;
                 Shot = selection.Shot;
                 Movement = selection.Movement;
+                Look = selection.Look;
                 Action = action;
                 Baked = baked;
             }
@@ -117,9 +112,10 @@ namespace CLAX.Rendering
             internal readonly Ages Field;
             internal readonly Ages Particles;
 
-            internal bool Moves => Run.Number > 0 && Run.Duel && Local >= 0 &&
-                Local < ArenaFieldEvents.EndTick &&
+            internal bool Playback => Run.Number > 0 && Local >= 0 && Local < ArenaFieldEvents.EndTick &&
                 (PhaseId == Phase.Preview || PhaseId == Phase.Warm || PhaseId == Phase.Window);
+            
+            internal bool Moves => Playback && Run.Duel;
 
             internal Sample(Plan run, int frame, Phase phase, long tick, int cycle, int local, Ages authored)
             {
@@ -325,8 +321,12 @@ namespace CLAX.Rendering
         private static string SelectionBlock(DiagnosticCameraPresets presets, Selection selection,
             string duelBlock)
         {
+            if (!ArenaLightingScore.Valid(selection.Look))
+                return "Choose a valid lighting look";
+        
             if (selection.Movement == Formation.Duel && duelBlock != null)
                 return duelBlock;
+        
             return presets.Stadium == null ? "Venue owner unavailable" :
                 presets.Stadium.Check(selection.Environment, false, selection.Movement == Formation.Duel);
         }
@@ -550,7 +550,7 @@ namespace CLAX.Rendering
             int venue = _plan.Environment == ArenaEnvironment.Stadium ? 9 : 0;
             int shot = _plan.Shot == ArenaShot.Arena ? 2 : _plan.Shot == ArenaShot.Overview ? 1 : 0;
             int movement = _plan.Duel ? 18 : 0;
-            return Starts[movement + venue + 3 * (int)_plan.Work + shot];
+            return Starts[36 * (int)_plan.Look + movement + venue + 3 * (int)_plan.Work + shot];
         }
 
         private static void Mark(ProfilerMarker marker)
@@ -567,7 +567,8 @@ namespace CLAX.Rendering
             BenchmarkSettings a = _frozen.Agents;
             Debug.Log($"[CLAX][Demo] ID={_id} Action={_plan.Action} Mode=13 Workload={_plan.Work} " +
                 $"Camera={_plan.View} Environment={_plan.Environment} Movement={_plan.Movement} Score={_plan.Score} " +
-                $"Lighting={Plan.Lighting} Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} " +
+                $"Lighting={_plan.Look} LightingRevision={ArenaLightingScore.Revision} " +
+                $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} " +
                 $"Size={_frozen.Width}x{_frozen.Height} Requested={a.Count} Pass={_armedPass} " +
                 $"Culling={a.Culling} Motion={a.Motion} Rigid={a.Rigid} Pulses={a.Pulses} " +
                 $"Override={a.Tick} Capacity={_frozen.Capacity} Field={_frozen.Field} Depth={_frozen.Depth}");
@@ -586,11 +587,13 @@ namespace CLAX.Rendering
                 ? (stop - _beginTime).ToString("F3", CultureInfo.InvariantCulture) : "NA";
             string detail = complete ? (preview ? "Preview complete" : $"Complete · {window} s")
                 : $"{result} · {reason}";
-            _last = $"{_plan.Environment} | {_plan.Work} | {_plan.View} | {_plan.Movement} | {detail}";
+            _last = $"{_plan.Environment} | {_plan.Work} | {_plan.View} | {_plan.Movement} | " +
+                $"{ArenaLightingScore.Label(_plan.Look)} | {detail}";
             BenchmarkSettings a = _frozen.Agents;
             Debug.Log($"[CLAX][Demo] ID={_id} Result={result} Reason={reason ?? "None"} " +
                 $"Environment={_plan.Environment} Camera={_plan.View} Workload={_plan.Work} " +
-                $"Movement={_plan.Movement} Score={_plan.Score} Lighting={Plan.Lighting} " +
+                $"Movement={_plan.Movement} Score={_plan.Score} " +
+                $"Lighting={_plan.Look} LightingRevision={ArenaLightingScore.Revision} " +
                 $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={a.Count} " +
                 $"Size={_frozen.Width}x{_frozen.Height} Pass={_armedPass} Motion={a.Motion} " +
                 $"Rigid={a.Rigid} Pulses={a.Pulses} Override={a.Tick} Culling={a.Culling} " +

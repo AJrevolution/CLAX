@@ -344,17 +344,16 @@ namespace CLAX.Rendering
         {
             if (_events != null)
             {
-                ArenaFieldEvents.Ages fieldAges;
-                ArenaFieldEvents.Ages particleAges;
+                ArenaLightingInputs lighting;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (Scenario != null && Scenario.Owns)
                 {
                     var staged = Scenario.Candidate;
                     if (!staged.HasValue || staged.Value.Frame != Time.frameCount)
                         throw new InvalidOperationException("Missing arena scenario sample.");
-
-                    fieldAges = staged.Value.Field;
-                    particleAges = staged.Value.Particles;
+                
+                    lighting = ArenaLightingScore.Evaluate(staged.Value);
+                    _frame.ApplyArenaLighting(_targets.Properties, lighting.SunScale, lighting.PointScale);
                 }
                 else
 #endif
@@ -363,12 +362,12 @@ namespace CLAX.Rendering
                     if (!_events.HasSample(frame))
                         _events.Sample(frame, Time.unscaledTimeAsDouble);
 
-                    fieldAges = particleAges = _events.Current;
+                    lighting = ArenaLightingInputs.Classic(_events.Current, _events.Current);
                 }
 
-                _field.SetPulseAges(fieldAges);
+                _field.SetPulses(lighting.Pools);
                 _field.RecordIfNeeded(cmd);
-                _particles?.RecordUpdate(cmd, particleAges);
+                _particles?.RecordUpdate(cmd, lighting.Sparks);
             }
             else
             {

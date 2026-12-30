@@ -34,9 +34,9 @@ namespace CLAX.Rendering
         private GraphicsBuffer _buffer;
         private int _kernel = -1;
         private int _pass = -1;
-        private Ages? _active;
-        private Ages? _pending;
-        private Ages? _submitted;
+        private ArenaSparkInputs? _active;
+        private ArenaSparkInputs? _pending;
+        private ArenaSparkInputs? _submitted;
         private bool _drew;
 
         internal ArenaParticles(ComputeShader shader, Material material)
@@ -108,18 +108,26 @@ namespace CLAX.Rendering
             frame.BindParticles(camera, _properties);
         }
 
-        private static bool Matches(Ages? key, Ages ages) =>
-            key.HasValue && key.Value.Warm == ages.Warm && key.Value.Cool == ages.Cool;
+        private static bool Matches(ArenaSparkInputs? key, in ArenaSparkInputs inputs) =>
+            key.HasValue && key.Value.Matches(inputs);
 
         private static bool ValidAge(int age) =>
             age == ArenaFieldEvents.Inactive || (age >= 0 && age < ArenaFieldEvents.Duration);
 
-        internal void RecordUpdate(CommandBuffer cmd, Ages ages)
+        internal void RecordUpdate(CommandBuffer cmd, Ages ages) =>
+            RecordUpdate(cmd, ArenaSparkInputs.Classic(ages));
+
+        internal void RecordUpdate(CommandBuffer cmd, in ArenaSparkInputs inputs)
         {
-            if (!ValidAge(ages.Warm) || !ValidAge(ages.Cool))
-                throw new ArgumentOutOfRangeException(nameof(ages), "Particle ages must be -1 or 0 through 29.");
             if (_pending.HasValue)
                 throw new InvalidOperationException("An arena particle update is still pending.");
+
+            Ages ages = inputs.Ages;
+            if (!ValidAge(ages.Warm) || !ValidAge(ages.Cool))
+                throw new ArgumentOutOfRangeException(nameof(inputs), "Particle ages must be -1 or 0 through 29.");
+            if (!ArenaLightingField.Finite(inputs.Warm) || !ArenaLightingField.Finite(inputs.Cool) ||
+                !ArenaLightingField.ValidRGB(inputs.WarmRGB) || !ArenaLightingField.ValidRGB(inputs.CoolRGB))
+                throw new InvalidOperationException("Invalid particle launch position or colour.");
 
             _drew = false;
             if (ages.Quiet)
@@ -131,19 +139,19 @@ namespace CLAX.Rendering
             if (!ValidBuffer())
                 throw new InvalidOperationException("Arena particle buffer lost after preparation.");
 
-            _active = ages;
-            if (Matches(_submitted, ages))
+            _active = inputs;
+            if (Matches(_submitted, inputs))
                 return;
 
-            // Mark the write before recording so an interrupted dispatch invalidates reuse.
-            _pending = ages;
+            // Invalidate reuse on abort even if command recording fails.
+            _pending = inputs;
             cmd.BeginSample(UpdateSample);
             cmd.SetComputeIntParam(_shader, WarmAge, ages.Warm);
             cmd.SetComputeIntParam(_shader, CoolAge, ages.Cool);
-            cmd.SetComputeVectorParam(_shader, WarmSource, ArenaLightingField.Warm);
-            cmd.SetComputeVectorParam(_shader, CoolSource, ArenaLightingField.Cool);
-            cmd.SetComputeVectorParam(_shader, WarmColor, ArenaLightingField.WarmRGB);
-            cmd.SetComputeVectorParam(_shader, CoolColor, ArenaLightingField.CoolRGB);
+            cmd.SetComputeVectorParam(_shader, WarmSource, inputs.Warm);
+            cmd.SetComputeVectorParam(_shader, CoolSource, inputs.Cool);
+            cmd.SetComputeVectorParam(_shader, WarmColor, inputs.WarmRGB);
+            cmd.SetComputeVectorParam(_shader, CoolColor, inputs.CoolRGB);
             cmd.SetComputeBufferParam(_shader, _kernel, Records, _buffer);
             cmd.DispatchCompute(_shader, _kernel, Groups, 1, 1);
             cmd.EndSample(UpdateSample);

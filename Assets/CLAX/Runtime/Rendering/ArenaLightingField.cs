@@ -38,9 +38,8 @@ namespace CLAX.Rendering
         private RenderTexture _texture;
         private int _kernel = -1;
         private int _sourceCount = 2;
-        private Vector4 _warm = Warm;
-        private Vector4 _cool = Cool;
-        private ArenaFieldEvents.Ages? _applied;
+        private readonly bool _eventDriven;
+        private ArenaFieldInputs _inputs = new ArenaFieldInputs(Warm, WarmRGB, Cool, CoolRGB);
         private ulong _requested = 1;
         private ulong? _pending;
         private ulong? _submitted;
@@ -48,6 +47,7 @@ namespace CLAX.Rendering
         internal ArenaLightingField(ComputeShader shader, bool eventDriven)
         {
             _shader = shader;
+            _eventDriven = eventDriven;
             if (eventDriven)
             {
                 SetPulseAges(new ArenaFieldEvents.Ages(ArenaFieldEvents.Inactive, ArenaFieldEvents.Inactive));
@@ -68,14 +68,9 @@ namespace CLAX.Rendering
 
         internal void SetSourceCount(int count)
         {
-            if (_applied.HasValue)
+            if (_eventDriven)
                 throw new InvalidOperationException("Event lighting requires both source slots.");
-            if (count == _sourceCount)
-                return;
-
-            ValidateInputs(count, _warm, _cool);
-            _sourceCount = count;
-            ++_requested;
+            SetInputs(count, _inputs);
         }
 
         internal static Vector4 Pulse(Vector4 source, int age)
@@ -90,23 +85,41 @@ namespace CLAX.Rendering
             return new Vector4(source.x, source.y, radius, intensity);
         }
 
-        internal void SetPulseAges(ArenaFieldEvents.Ages ages)
+        internal void SetPulseAges(ArenaFieldEvents.Ages ages) =>
+            SetPulses(ArenaFieldInputs.Classic(ages));
+
+        internal void SetPulses(in ArenaFieldInputs inputs)
         {
-            if (_applied.HasValue && _applied.Value.Warm == ages.Warm && _applied.Value.Cool == ages.Cool)
+            if (!_eventDriven)
+                throw new InvalidOperationException("Pulses require an event field.");
+            SetInputs(2, inputs);
+        }
+
+        private void SetInputs(int count, ArenaFieldInputs inputs)
+        {
+            ValidateInputs(count, inputs);
+            if (_eventDriven && (inputs.Warm.w == 0f || inputs.Cool.w == 0f))
+            {
+                bool darkA = inputs.Warm.w == 0f;
+                bool darkB = inputs.Cool.w == 0f;
+                inputs = new ArenaFieldInputs(
+                    darkA ? Pulse(Warm, ArenaFieldEvents.Inactive) : inputs.Warm,
+                    darkA ? WarmRGB : inputs.WarmRGB,
+                    darkB ? Pulse(Cool, ArenaFieldEvents.Inactive) : inputs.Cool,
+                    darkB ? CoolRGB : inputs.CoolRGB);
+            }
+
+            if (_sourceCount == count && _inputs.Matches(inputs))
                 return;
+            if (_pending.HasValue)
+                throw new InvalidOperationException("Cannot change a pending field build.");
 
-            Vector4 warm = Pulse(Warm, ages.Warm);
-            Vector4 cool = Pulse(Cool, ages.Cool);
-            ValidateInputs(2, warm, cool);
-
-            _warm = warm;
-            _cool = cool;
-            _sourceCount = 2;
-            _applied = ages;
+            _inputs = inputs;
+            _sourceCount = count;
             ++_requested;
         }
 
-        private static bool Finite(Vector4 value)
+        internal static bool Finite(Vector4 value)
         {
             for (int i = 0; i < 4; ++i)
                 if (float.IsNaN(value[i]) || float.IsInfinity(value[i]))
@@ -114,16 +127,22 @@ namespace CLAX.Rendering
             return true;
         }
 
-        private static void ValidateInputs(int count, Vector4 warm, Vector4 cool)
+        internal static bool ValidRGB(Vector4 rgb) =>
+            Finite(rgb) && rgb.x >= 0f && rgb.y >= 0f && rgb.z >= 0f;
+
+        private static void ValidateInputs(int count, in ArenaFieldInputs inputs)
         {
             if (count < 0 || count > 2)
                 throw new ArgumentOutOfRangeException(nameof(count), "Expected zero, one or two field sources.");
             if (!Finite(Domain) || Domain.z <= 0f || Domain.w <= 0f)
                 throw new InvalidOperationException("Invalid arena field bounds.");
-            if (!Finite(warm) || !Finite(WarmRGB) || !Finite(cool) || !Finite(CoolRGB))
-                throw new InvalidOperationException("Non-finite arena field input.");
-            if ((count >= 1 && warm.z <= 0f) || (count >= 2 && cool.z <= 0f))
-                throw new InvalidOperationException("Active field sources require positive radii.");
+
+            Vector4 warm = inputs.Warm;
+            Vector4 cool = inputs.Cool;
+            if (!Finite(warm) || !Finite(cool) || !ValidRGB(inputs.WarmRGB) || !ValidRGB(inputs.CoolRGB))
+                throw new InvalidOperationException("Invalid field position, shape or colour.");
+            if (warm.z <= 0f || cool.z <= 0f)
+                throw new InvalidOperationException("Field sources require positive radii.");
             if (warm.w < 0f || warm.w > 1f || cool.w < 0f || cool.w > 1f)
                 throw new InvalidOperationException("Field intensity must be in [0, 1].");
         }
@@ -170,7 +189,7 @@ namespace CLAX.Rendering
             if (Matches(_texture))
                 return;
 
-            ValidateInputs(_sourceCount, _warm, _cool);
+            ValidateInputs(_sourceCount, _inputs);
             Release();
             _kernel = ResolveKernel();
             var descriptor = new RenderTextureDescriptor(Width, Height, Format, GraphicsFormat.None, 1)
@@ -242,10 +261,10 @@ namespace CLAX.Rendering
             cmd.SetComputeIntParam(_shader, HeightId, Height);
             cmd.SetComputeVectorParam(_shader, BoundsId, Domain);
             cmd.SetComputeIntParam(_shader, CountId, _sourceCount);
-            cmd.SetComputeVectorParam(_shader, WarmId, _warm);
-            cmd.SetComputeVectorParam(_shader, WarmRGBId, WarmRGB);
-            cmd.SetComputeVectorParam(_shader, CoolId, _cool);
-            cmd.SetComputeVectorParam(_shader, CoolRGBId, CoolRGB);
+            cmd.SetComputeVectorParam(_shader, WarmId, _inputs.Warm);
+            cmd.SetComputeVectorParam(_shader, WarmRGBId, _inputs.WarmRGB);
+            cmd.SetComputeVectorParam(_shader, CoolId, _inputs.Cool);
+            cmd.SetComputeVectorParam(_shader, CoolRGBId, _inputs.CoolRGB);
             cmd.SetComputeTextureParam(_shader, _kernel, OutputId, _texture, 0);
             cmd.DispatchCompute(_shader, _kernel, GroupsX, GroupsY, 1);
             cmd.EndSample(BuildSample);

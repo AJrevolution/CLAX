@@ -144,6 +144,17 @@ namespace CLAX.Rendering
             block.SetVector(PointRGB, ArenaPoint.RGB);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal void ApplyArenaLighting(MaterialPropertyBlock block, Vector3 sun, Vector3 point)
+        {
+            block.SetVector(SunRGB, ScaleRGB(_sunRGB, sun));
+            block.SetVector(PointRGB, ScaleRGB(ArenaPoint.RGB, point));
+        }
+
+        private static Vector4 ScaleRGB(Vector4 rgb, Vector3 scale) =>
+            new Vector4(rgb.x * scale.x, rgb.y * scale.y, rgb.z * scale.z, rgb.w);
+#endif
+
         internal void BindParticles(Camera camera, MaterialPropertyBlock block)
         {
             block.SetMatrix(ParticleView, camera.worldToCameraMatrix);
