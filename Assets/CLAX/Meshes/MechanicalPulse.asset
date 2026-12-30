@@ -26,84 +26,84 @@ MonoBehaviour:
   _indexStart: 0
   _baseVertex: 0
   _animatedBounds:
-    m_Center: {x: 0, y: -0.017499983, z: 0}
-    m_Extent: {x: 0.49769357, y: 0.3775, z: 0.16416577}
+    m_Center: {x: 0, y: -0.017499983, z: -0.059657574}
+    m_Extent: {x: 0.325, y: 0.3775, z: 0.20465758}
   _poses:
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0, w: 1}
-    translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.1305262, z: 0, w: 0.9914449}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.18223552, w: 0.9832549}
-    translation: {x: -0.05848141, y: -0.08553741, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.18223552, w: 0.9832549}
-    translation: {x: 0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0, y: 0.031410765, z: 0, w: 0.9995066}
+    translation: {x: 0, y: 0, z: 0, w: 0}
+  - rotation: {x: 0.20791171, y: 0, z: 0, w: 0.9781476}
+    translation: {x: 0, y: 0.009942278, z: -0.046774723, w: 0}
+  - rotation: {x: 0.13571557, y: 0, z: 0, w: 0.99074787}
+    translation: {x: 0, y: 0.0042363033, z: -0.03092578, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+  - rotation: {x: 0, y: 0.052335966, z: 0, w: 0.99862957}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
-    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
-    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0.34202015, y: 0, z: 0, w: 0.9396926}
+    translation: {x: 0, y: 0.026904888, z: -0.07392058, w: 0}
+  - rotation: {x: 0.22495106, y: 0, z: 0, w: 0.97437006}
+    translation: {x: 0, y: 0.011638686, z: -0.050412685, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+  - rotation: {x: 0, y: 0.052335966, z: 0, w: 0.99862957}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
-    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
-    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0.34202015, y: 0, z: 0, w: 0.9396926}
+    translation: {x: 0, y: 0.026904888, z: -0.07392058, w: 0}
+  - rotation: {x: 0.22495106, y: 0, z: 0, w: 0.97437006}
+    translation: {x: 0, y: 0.011638686, z: -0.050412685, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.21643963, z: 0, w: 0.976296}
+  - rotation: {x: 0, y: 0.052335966, z: 0, w: 0.99862957}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.30070582, w: 0.95371693}
-    translation: {x: -0.11298177, y: -0.12833235, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.30070582, w: 0.95371693}
-    translation: {x: 0.11298177, y: -0.12833235, z: 0, w: 0}
+  - rotation: {x: 0.34202015, y: 0, z: 0, w: 0.9396926}
+    translation: {x: 0, y: 0.026904888, z: -0.07392058, w: 0}
+  - rotation: {x: 0.22495106, y: 0, z: 0, w: 0.97437006}
+    translation: {x: 0, y: 0.011638686, z: -0.050412685, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.1305262, z: 0, w: 0.9914449}
+  - rotation: {x: 0, y: 0.031410765, z: 0, w: 0.9995066}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.18223552, w: 0.9832549}
-    translation: {x: -0.05848141, y: -0.08553741, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.18223552, w: 0.9832549}
-    translation: {x: 0.05848141, y: -0.08553741, z: 0, w: 0}
+  - rotation: {x: 0.20791171, y: 0, z: 0, w: 0.9781476}
+    translation: {x: 0, y: 0.009942278, z: -0.046774723, w: 0}
+  - rotation: {x: 0.13571557, y: 0, z: 0, w: 0.99074787}
+    translation: {x: 0, y: 0.0042363033, z: -0.03092578, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: 0, y: 0.054514505, z: 0, w: 0.998513}
+  - rotation: {x: 0, y: 0.013089597, z: 0, w: 0.99991435}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0.07628399, w: 0.99708617}
-    translation: {x: -0.020520195, y: -0.038213663, z: 0, w: 0}
-  - rotation: {x: 0, y: 0, z: 0.07628399, w: 0.99708617}
-    translation: {x: 0.020520195, y: -0.038213663, z: 0, w: 0}
+  - rotation: {x: 0.087155744, y: 0, z: 0, w: 0.9961947}
+    translation: {x: 0, y: 0.001747109, z: -0.019969542, w: 0}
+  - rotation: {x: 0.05669279, y: 0, z: 0, w: 0.9983917}
+    translation: {x: 0, y: 0.00073923916, z: -0.013018371, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
-  - rotation: {x: -0, y: -0, z: -0, w: 1}
+  - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}
   - rotation: {x: 0, y: 0, z: 0, w: 1}
     translation: {x: 0, y: 0, z: 0, w: 0}

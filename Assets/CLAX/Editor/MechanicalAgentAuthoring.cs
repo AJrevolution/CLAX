@@ -137,6 +137,7 @@ namespace CLAX.Editor
         internal static BakeData Build()
         {
             var data = new BakeData();
+            const int verticesPerPart = VertexCount / PartCount;
             int vertex = 0;
             int index = 0;
             for (int part = 0; part < PartCount; part++)
@@ -158,7 +159,7 @@ namespace CLAX.Editor
                     EvaluatePose(frame, part, out Quaternion q, out Vector3 t);
                     Require(Finite(new Vector4(q.x, q.y, q.z, q.w)) &&
                         Mathf.Abs(Quaternion.Dot(q, q) - 1f) <= 1e-4f && Finite(t),
-                        $"Invalid pose at frame {frame}, part {part}.");
+                        $"Invalid pose at {SampleLabel(frame, part, part * verticesPerPart)}.");
                     data.poses[frame * PartCount + part] = new Pose
                     {
                         rotation = new Vector4(q.x, q.y, q.z, q.w),
@@ -174,7 +175,7 @@ namespace CLAX.Editor
                 {
                     Pose pose = data.poses[(FrameCount + frame) * PartCount + part];
                     Require(pose.rotation.Equals(hold.rotation) && pose.translation.Equals(hold.translation),
-                        $"Pulse hold mismatch at frame {frame}, part {part}.");
+                        $"Pulse hold mismatch at {SampleLabel(FrameCount + frame, part, part * verticesPerPart)}.");
                 }
             }
 
@@ -191,6 +192,22 @@ namespace CLAX.Editor
                     ReferenceVertex(data, frame, i, out Vector3 p, out Vector3 n);
                     Vector3 rigidP = RotatePacked(data.positions[i], pose.rotation) + XYZ(pose.translation);
                     Vector3 rigidN = RotatePacked(data.normals[i], pose.rotation).normalized;
+
+                    if (i == part * verticesPerPart)
+                        ValidatePackedPose(pose, frame, part, i);
+
+                    if (part == 2 || part == 3)
+                    {
+                        const float tolerance = 1e-5f;
+                        float side = part == 2 ? -1f : 1f;
+                        float gap = side * rigidP.x - 0.18f;
+                        float drift = Mathf.Abs(rigidP.x - data.positions[i].x);
+                        if (!(drift <= tolerance && gap >= 0.020f - tolerance))
+                            throw new InvalidOperationException(
+                                $"Arm clearance failed at {SampleLabel(frame, part, i)}, " +
+                                $"X drift={drift:G9}, gap={gap:G9}.");
+                    }
+
                     float rigidError = Vector3.Distance(rigidP, p);
                     float rigidDot = Mathf.Clamp(Vector3.Dot(rigidN, n), -1f, 1f);
                     Require(Finite(rigidP) && Finite(rigidN) &&
@@ -288,19 +305,93 @@ namespace CLAX.Editor
         {
             Require(frame >= 0 && frame < TotalFrames && part >= 0 && part < PartCount,
                 "Invalid clip sample.");
+
             bool pulse = frame >= FrameCount;
-            float head = pulse ? Pulse[frame - FrameCount] : Mathf.Sin(2f * Mathf.PI * frame / FrameCount);
-            float arm = pulse ? -head : head;
-            switch (part)
+            float weight = 0f;
+            if (pulse)
+                weight = Pulse[frame - FrameCount];
+            else if (frame != 0 && frame != FrameCount / 2)
+                weight = Mathf.Sin(2f * Mathf.PI * frame / FrameCount);
+
+            q = Quaternion.identity;
+            if (weight != 0f)
             {
-                case 1: q = Quaternion.AngleAxis(25f * head, Vector3.up); break;
-                case 2: q = Quaternion.AngleAxis(35f * arm, Vector3.forward); break;
-                case 3: q = Quaternion.AngleAxis(-35f * arm, Vector3.forward); break;
-                default: q = Quaternion.identity; break;
+                switch (part)
+                {
+                    case 1: q = Quaternion.AngleAxis((pulse ? 6f : 9f) * weight, Vector3.up); break;
+                    case 2: q = Quaternion.AngleAxis((pulse ? 40f : 10f) * weight, Vector3.right); break;
+                    case 3: q = Quaternion.AngleAxis((pulse ? 26f : -10f) * weight, Vector3.right); break;
+                }
             }
+
             q = q.normalized;
             Vector3 pivot = Parts[part].pivot;
             t = pivot - q * pivot;
+        }
+
+        private static string SampleLabel(int frame, int part, int vertex)
+        {
+            string clip = frame < FrameCount ? ClipName : "MechanicalPulse";
+            int local = frame < FrameCount ? frame : frame - FrameCount;
+            return $"{clip} frame {local}, part {part}, vertex {vertex}";
+        }
+
+        // Independent targets in degrees, ordered by moving part ID.
+        private static Vector3 ExpectedAngles(int frame)
+        {
+            if (frame < FrameCount)
+            {
+                float s = frame == 0 || frame == 8 ? 0f : (float)Math.Sin(Math.PI * frame / 8.0);
+                return new Vector3(9f, 10f, -10f) * s;
+            }
+
+            switch (frame - FrameCount)
+            {
+                case 0: case 7: return Vector3.zero;
+                case 1: case 5: return new Vector3(3.6f, 24f, 15.6f);
+                case 2: case 3: case 4: return new Vector3(6f, 40f, 26f);
+                case 6: return new Vector3(1.5f, 10f, 6.5f);
+                default: throw new ArgumentOutOfRangeException(nameof(frame));
+            }
+        }
+
+        private static void ValidatePackedPose(Pose pose, int frame, int part, int vertex)
+        {
+            const float tolerance = 1e-5f;
+            string label = SampleLabel(frame, part, vertex);
+            Vector4 q = pose.rotation;
+            Require(Finite(q) && Finite(pose.translation) && pose.translation.w == 0f,
+                $"Invalid packed pose at {label}.");
+
+            float degrees = part == 0 || part == 4 ? 0f : ExpectedAngles(frame)[part - 1];
+            if (degrees == 0f)
+            {
+                Require(q.Equals(new Vector4(0f, 0f, 0f, 1f)) && pose.translation.Equals(Vector4.zero),
+                    $"Expected exact rest at {label}.");
+                return;
+            }
+
+            double half = degrees * (Math.PI / 360.0);
+            float s = (float)Math.Sin(half);
+            float c = (float)Math.Cos(half);
+            Vector4 expected = part == 1 ? new Vector4(0f, s, 0f, c) : new Vector4(s, 0f, 0f, c);
+            Require(Mathf.Min((q - expected).sqrMagnitude, (q + expected).sqrMagnitude)
+                <= tolerance * tolerance, $"Wrong axis or angle at {label}, expected {degrees} degrees.");
+
+            Vector3 pivot = part == 1 ? new Vector3(0f, 0.16f, 0f) :
+                new Vector3(part == 2 ? -0.26f : 0.26f, 0.115f, 0f);
+            Vector3 t = XYZ(pose.translation);
+            Require(Vector3.Distance(RotatePacked(pivot, q) + t, pivot) <= tolerance,
+                $"Pivot moved at {label}.");
+
+            if (part == 1)
+                return;
+
+            Vector3 tip = RotatePacked(pivot + Vector3.down * 0.32f, q) + t;
+            float radians = degrees * Mathf.Deg2Rad;
+            Vector3 target = pivot - 0.32f * new Vector3(0f, Mathf.Cos(radians), Mathf.Sin(radians));
+            Require(Vector3.Distance(tip, target) <= tolerance,
+                $"Wrong arm reach at {label}, expected {target:G9}, got {tip:G9}.");
         }
 
         private static void ReferenceVertex(BakeData data, int frame, int vertex,
