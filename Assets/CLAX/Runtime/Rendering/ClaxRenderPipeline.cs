@@ -34,7 +34,12 @@ namespace CLAX.Rendering
         private string _renderFailure;
         internal string BenchmarkFailure => _renderFailure ?? _gpuInstances?.BenchmarkFailure;
 
-        internal void BindSource(ClaxRenderPipelineAsset asset) => Source = asset;
+        internal void BindSource(ClaxRenderPipelineAsset asset)
+        {
+            Source = asset;
+            if (asset.Snapshot.Ranks)
+                _gpuInstances.EnableRanks();
+        }
 #endif
 
         public ClaxRenderPipeline(bool enableNativeSubpassProof, Material nativeSubpassMaterial,

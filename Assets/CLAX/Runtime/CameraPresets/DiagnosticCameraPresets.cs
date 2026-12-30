@@ -177,7 +177,19 @@ namespace CLAX.Rendering
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal System.Func<InputAction.CallbackContext, bool> ConsumeToggle;
         internal bool IsOverview => _activePreset == Preset.Overview;
+        internal void SelectBenchmark(bool ranks, bool overview)
+        {
+            if (!ranks || !overview)
+            {
+                SelectOverview(overview);
+                return;
+            }
 
+            _arenaShot = false;
+            _activePreset = Preset.Overview;
+            SetView(new Vector3(0f, 86f, -26f), new Vector3(0f, 0.7f, 21f), 50f);
+            _camera.farClipPlane = 180f;
+        }
         internal void SelectOverview(bool overview) =>
             ApplyPreset(overview ? Preset.Overview : Preset.Reference);
 #endif

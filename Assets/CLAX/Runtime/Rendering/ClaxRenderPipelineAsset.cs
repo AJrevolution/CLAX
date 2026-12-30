@@ -35,6 +35,7 @@ namespace CLAX.Rendering
         internal bool EventLitRequested => !_enableNativeSubpassProof && StoredGBuffer.UsesEvents(_storedView);
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        [System.NonSerialized] private bool _ranks;
         internal bool StoredRequested => _storedView != StoredGBufferView.Off;
         internal bool ScenarioRequested =>
             !_enableNativeSubpassProof && _storedView == StoredGBufferView.ParticleLit;
@@ -43,6 +44,7 @@ namespace CLAX.Rendering
 
         internal BenchmarkSettings Snapshot => new BenchmarkSettings
         {
+            Ranks = _ranks,
             Count = _instanceCount,
             Motion = _enableInstanceMotion,
             Culling = _enableInstanceCulling,
@@ -54,7 +56,9 @@ namespace CLAX.Rendering
         internal void ValidateBenchmark(BenchmarkSettings value)
         {
             if (!BenchmarkCompatible)
-                throw new System.InvalidOperationException("Enable indirect GPU instances and disable both diagnostics.");
+                throw new System.InvalidOperationException(value.Ranks
+                    ? "Ranks requires Off, proof disabled and indexed indirect."
+                    : "Enable indirect GPU instances and disable both diagnostics.");
             if (System.Array.IndexOf(BenchmarkSettings.Counts, value.Count) < 0 ||
                 value.Tick < -1 || value.Tick > 127)
                 throw new System.ArgumentException("Unsupported count or tick.");
@@ -79,6 +83,7 @@ namespace CLAX.Rendering
             var clone = Instantiate(this);
             clone.hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild;
             clone.name = "CLAX Benchmark";
+            clone._ranks = value.Ranks;
             clone._instanceCount = value.Count;
             clone._enableInstanceMotion = value.Motion;
             clone._enableInstanceCulling = value.Culling;
@@ -94,6 +99,8 @@ namespace CLAX.Rendering
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             try
             {
+                if (_ranks)
+                    ValidateBenchmark(Snapshot);
                 var pipeline = BuildPipeline();
                 pipeline.BindSource(this);
                 return pipeline;

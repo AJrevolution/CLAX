@@ -18,6 +18,7 @@ namespace CLAX.Rendering
         private readonly RenderPipelineAsset _borrowed;
         private readonly ClaxRenderPipelineAsset _original;
         private readonly BenchmarkSettings _startup;
+        private readonly BenchmarkPresentation _presentation;
         private readonly bool _startupOverview;
 
         private ClaxRenderPipelineAsset _good;
@@ -39,15 +40,16 @@ namespace CLAX.Rendering
         internal BenchmarkSettings Confirmed { get; private set; }
         internal string Notice { get; private set; }
         internal bool Failed { get; private set; }
-        internal bool Overview => _presets != null && _presets.IsOverview;
+        internal bool Overview => _presentation.Overview;
+        internal bool RanksAvailable => _presentation.CanExpand;
         internal bool Ready => _phase == Phase.Ready;
         internal bool Stopped => _phase == Phase.Stopped;
         internal bool Busy => !Ready && !Stopped;
         internal bool Capturing => _run != null;
         internal bool Dirty => !Confirmed.Matches(Pending);
         internal bool Recent => Ready && _probe.Frame >= Time.frameCount - 1 &&
-            _probe.Overview == Overview && _camera != null && _camera.isActiveAndEnabled &&
-            _presets != null && _presets.isActiveAndEnabled;
+            _probe.Failure == null && _probe.Overview == Overview &&
+            _probe.ViewRevision == _presentation.Revision && _presentation.Matches(Confirmed.Ranks);
 
         internal string Status
         {
@@ -83,6 +85,7 @@ namespace CLAX.Rendering
             _selectedSlot = _borrowed;
             _original = source;
             _startup = source.Snapshot;
+            _presentation = new BenchmarkPresentation(camera, presets);
             _startupOverview = Overview;
             Pending = _startup;
             Arm(Phase.Baseline, source, _startup, BenchmarkProbe.NextRequest(), false);
@@ -93,7 +96,7 @@ namespace CLAX.Rendering
         {
             _phase = phase;
             _probe?.Cancel();
-            _probe = new BenchmarkProbe(request, source, _camera, _presets, settings, fresh)
+            _probe = new BenchmarkProbe(request, source, _camera, _presentation, settings, fresh)
             {
                 Run = _run
             };
@@ -133,8 +136,17 @@ namespace CLAX.Rendering
 
         internal void ChooseCamera(bool overview)
         {
-            if (Ready && _presets != null && _presets.isActiveAndEnabled)
-                _presets.SelectOverview(overview);
+            if (!Ready || !OwnsSelection() || _presets == null ||
+                !ReferenceEquals(_presets.ConsumeToggle, _gate))
+                return;
+            try
+            {
+                _presentation.Apply(Confirmed.Ranks, overview);
+            }
+            catch (Exception error)
+            {
+                Stop(error.Message);
+            }
         }
 
         internal void Discard()
@@ -152,6 +164,12 @@ namespace CLAX.Rendering
             if (!Ready || _host.Pending || !OwnsSelection() || (capture && (Dirty || !Recent)) ||
                 (operation == Operation.Restart && Dirty) || (operation == Operation.Apply && !Dirty))
                 return;
+            if (!_presentation.Matches(Confirmed.Ranks) || _presets == null ||
+                !ReferenceEquals(_presets.ConsumeToggle, _gate))
+            {
+                Stop("Lost view ownership before switch");
+                return;
+            }
             if (!Exclusive(_good))
                 return;
 
@@ -164,11 +182,13 @@ namespace CLAX.Rendering
             Failed = false;
             try
             {
+                if (settings.Ranks && !RanksAvailable)
+                    throw new InvalidOperationException("Ranks requires the original Arena Deck.");
                 if (capture)
                 {
                     if (Time.timeScale != 1f)
                         throw new InvalidOperationException("Capture requires time scale 1.");
-                    _run = new BenchmarkRun(_camera, Overview, Confirmed);
+                    _run = new BenchmarkRun(_camera, Overview, _probe.Submitted, _presentation);
                 }
 
                 if (restore)
@@ -176,12 +196,13 @@ namespace CLAX.Rendering
                     _original.ValidateBenchmark(_startup);
                     Pending = _startup;
                     Arm(Phase.Restore, _original, settings, request, false);
-                    ChooseStartupCamera();
+                    _presentation.Apply(_startup.Ranks, _startupOverview);
                 }
                 else
                 {
                     _candidate = _original.CloneForBenchmark(settings);
                     Arm(Phase.Switch, _candidate, settings, request, true);
+                    _presentation.Apply(settings.Ranks, _previousOverview);
                 }
                 _reseedUsed = false;
                 Select(_probe.Source);
@@ -206,7 +227,7 @@ namespace CLAX.Rendering
             if (_released)
                 return;
 
-            if (_presets != null && !ReferenceEquals(_presets.ConsumeToggle, _gate))
+            if (_presets == null || !ReferenceEquals(_presets.ConsumeToggle, _gate))
             {
                 Stop("Camera input ownership changed");
                 return;
@@ -220,6 +241,12 @@ namespace CLAX.Rendering
             if (_host.RetirementFailure != null)
             {
                 Stop("Unresolved clone. See the retirement diagnostic.");
+                return;
+            }
+
+            if (!_presentation.Matches(_probe.Expected.Ranks))
+            {
+                Stop("Benchmark camera or deck changed");
                 return;
             }
 
@@ -249,7 +276,7 @@ namespace CLAX.Rendering
 
                 if (!RenderPipelineManager.pipelineSwitchCompleted ||
                     _probe.Frame <= _probe.Started || _probe.Frame != Time.frameCount - 1 ||
-                    _presets == null || !_presets.isActiveAndEnabled || _probe.Overview != Overview)
+                    _probe.ViewRevision != _presentation.Revision || _probe.Overview != Overview)
                     return;
 
                 if (!_settling)
@@ -320,7 +347,7 @@ namespace CLAX.Rendering
         {
             string message = $"Failed #{request} {reason}";
             if (_run != null)
-                message = _run.Invalid(message);
+                message = _run.Invalid(message, _probe);
             _run = _probe.Run = null;
             Notice = message;
             Failed = true;
@@ -353,12 +380,12 @@ namespace CLAX.Rendering
                     _reseedUsed = true;
                     _candidate = _original.CloneForBenchmark(Confirmed);
                     Arm(Phase.Reseed, _candidate, Confirmed, request, true);
+                    _presentation.Apply(Confirmed.Ranks, Overview);
                 }
                 else
                 {
-                    if (_presets != null && _presets.isActiveAndEnabled && Overview != _previousOverview)
-                        _presets.SelectOverview(_previousOverview);
-
+                    _presentation.Apply(Confirmed.Ranks, _previousOverview);
+                    Pending = Confirmed;
                     var previous = _good != null ? _good : _original;
                     Arm(Phase.Rollback, previous, Confirmed, request, false);
                 }
@@ -377,12 +404,6 @@ namespace CLAX.Rendering
             if (first != null)
                 Notice = first + " / " + Notice;
             Dispose();
-        }
-
-        private void ChooseStartupCamera()
-        {
-            if (_presets != null && _presets.isActiveAndEnabled)
-                _presets.SelectOverview(_startupOverview);
         }
 
         private bool OwnsClone(RenderPipelineAsset asset) =>
@@ -420,7 +441,14 @@ namespace CLAX.Rendering
             _probe.Cancel();
             try
             {
-                ReturnOverride();
+                try
+                {
+                    _presentation.Release();
+                }
+                finally
+                {
+                    ReturnOverride();
+                }
             }
             finally
             {
@@ -433,8 +461,6 @@ namespace CLAX.Rendering
                 _host.Retire(confirmed, _probe.Request, ReferenceEquals(confirmed, _conflict));
                 _conflict = null;
                 _probe = null;
-                if (_presets != null && ReferenceEquals(_presets.ConsumeToggle, _gate))
-                    ChooseStartupCamera();
             }
         }
     }

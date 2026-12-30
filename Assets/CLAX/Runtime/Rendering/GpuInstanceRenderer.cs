@@ -120,6 +120,7 @@ namespace CLAX.Rendering
         internal int BenchmarkFixedCount => (int)_uploadedArgs.instanceCount;
         internal BenchmarkSettings BenchmarkSettings => new BenchmarkSettings
         {
+            Ranks = _ranks,
             Count = _count,
             Motion = _enableMotion,
             Culling = _enableCulling,
@@ -494,7 +495,11 @@ namespace CLAX.Rendering
                     _packedPlanes = new Vector4[6];
                 }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                InstanceData[] data = _ranks ? CreateRanks(_count) : CreateInitialData(_count);
+#else
                 InstanceData[] data = CreateInitialData(_count);
+#endif
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _count, Stride);
                 if (!_buffer.IsValid())
                     return Disable("Instance state buffer creation failed.");
@@ -703,7 +708,11 @@ namespace CLAX.Rendering
 
             Debug.Log($"{Prefix} Submitted; Mode={Mode}; Motion={MotionMode}; Culling={CullingMode}; " +
                 $"API={SystemInfo.graphicsDeviceType}; {countInfo}; RequestedCount={_count}; " +
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                (_ranks ? BenchmarkSettings.LayoutInfo + "; " : $"Arena=1; Tier={side}x{side}; ") +
+#else
                 $"Arena=1; Tier={side}x{side}; " +
+#endif
                 $"Stride={Stride}; Capacity={_buffer.count}; Mesh={_mesh.name}; Submesh={Submesh}; " +
                 $"Pass={SubmittedPass}{argsInfo}{motionInfo}{cullingInfo}" +
                 (_animation != null ? _animation.SubmissionInfo(submission.animation) : "; Animation=Off"));

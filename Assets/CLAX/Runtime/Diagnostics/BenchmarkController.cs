@@ -9,7 +9,7 @@ namespace CLAX.Rendering
     {
         internal enum Command
         {
-            None, Page, Count, Motion, Culling, Rigid, Pulses, Tick,
+            None, Page, Count, Layout, Motion, Culling, Rigid, Pulses, Tick,
             Reference, Overview, Apply, Discard, Restart, Restore, Capture, Close
         }
 
@@ -77,7 +77,11 @@ namespace CLAX.Rendering
                     return true;
                 }
             }
-            return _session.Busy;
+            if (_session.Stopped)
+                return false;
+            if (!_session.Busy)
+                _session.ChooseCamera(!_session.Overview);
+            return true;
         }
 
         private void RequestOpen()
@@ -164,6 +168,10 @@ namespace CLAX.Rendering
             switch (command)
             {
                 case Command.Count: edit.Count = _value; break;
+                case Command.Layout:
+                    if (edit.Ranks || _session.RanksAvailable)
+                        edit.Ranks = !edit.Ranks;
+                    break;
                 case Command.Motion: edit.Motion = !edit.Motion; break;
                 case Command.Culling: edit.Culling = !edit.Culling; break;
                 case Command.Rigid: edit.Rigid = !edit.Rigid; break;

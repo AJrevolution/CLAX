@@ -12,7 +12,8 @@ namespace CLAX.Rendering
         internal static long NextRequest() => ++s_request;
 
         internal readonly long Request;
-        private readonly DiagnosticCameraPresets _presets;
+        private readonly BenchmarkPresentation _presentation;
+        internal int ViewRevision { get; private set; }
         internal bool Overview { get; private set; }
         internal readonly ClaxRenderPipelineAsset Source;
         internal readonly Camera Target;
@@ -33,10 +34,10 @@ namespace CLAX.Rendering
         internal BenchmarkRun Run;
 
         internal BenchmarkProbe(long request, ClaxRenderPipelineAsset source, Camera target,
-            DiagnosticCameraPresets presets, BenchmarkSettings expected, bool fresh)
+            BenchmarkPresentation presentation, BenchmarkSettings expected, bool fresh)
         {
             Request = request;
-            _presets = presets;
+            _presentation = presentation;
             Source = source;
             Target = target;
             Expected = expected;
@@ -79,6 +80,13 @@ namespace CLAX.Rendering
                 Failure = "Pipeline replaced";
             else if (!renderer.BenchmarkIndirect || !Expected.Matches(renderer.BenchmarkSettings))
                 Failure = "Submitted settings differ";
+            else if (renderer.BenchmarkPass != Expected.ExpectedPass)
+                Failure = "Wrong forward pass";
+            else if (!_presentation.Matches(Expected.Ranks))
+                Failure = "Submitted view or deck differs";
+            else if (Run != null && !Expected.Rigid &&
+                (renderer.BenchmarkSettings.Pulses || renderer.BenchmarkSettings.Tick != -1))
+                Failure = "Rigid-off controls still active";
             else if (!Expected.Culling && renderer.BenchmarkFixedCount != Expected.Count)
                 Failure = "Fixed argument count differs";
             else if (Expected.Rigid && Expected.Tick >= 0 && tick != Expected.Tick)
@@ -91,7 +99,8 @@ namespace CLAX.Rendering
             if (Failure != null)
                 return;
 
-            Overview = _presets != null && _presets.IsOverview;
+            Overview = _presentation.Overview;
+            ViewRevision = _presentation.Revision;
             Submitted = renderer.BenchmarkSettings;
             Pass = renderer.BenchmarkPass;
             FixedCount = renderer.BenchmarkFixedCount;
