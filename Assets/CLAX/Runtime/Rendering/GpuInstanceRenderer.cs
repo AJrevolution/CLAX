@@ -200,7 +200,16 @@ namespace CLAX.Rendering
 
             GraphicsBuffer roots = _buffer;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (candidate.HasValue && candidate.Value.Moves)
+            if (_muster && (!candidate.HasValue || !candidate.Value.Run.IsDense ||
+                candidate.Value.Run.Count != _count || !ValidMuster()))
+                return false;
+
+            if (candidate.HasValue && candidate.Value.Musters)
+            {
+                RecordMuster(commands, candidate.Value.Local);
+                roots = _musterOutput;
+            }
+            else if (candidate.HasValue && candidate.Value.Moves)
             {
                 submission.duelError = RecordDuel(commands, candidate.Value.Local);
                 if (submission.duelError == null)
@@ -310,7 +319,7 @@ namespace CLAX.Rendering
         {
             submission.passName = stored ? StoredPassName : DrawPassName;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (_duelRequested)
+            if (!ReferenceEquals(submission.roots, _buffer))
             {
                 try
                 {
@@ -553,6 +562,8 @@ namespace CLAX.Rendering
                 _animation?.Initialize(_properties);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 InitializeDuel();
+                InitializeMuster();
+                ResourceGeneration++;
 #endif
 
                 return true;
@@ -727,6 +738,7 @@ namespace CLAX.Rendering
             }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            ReleaseMuster();
             ReleaseDuel();
             _duelFailure = null;
 #endif

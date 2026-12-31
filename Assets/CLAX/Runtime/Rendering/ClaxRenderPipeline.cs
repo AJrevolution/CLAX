@@ -77,7 +77,10 @@ namespace CLAX.Rendering
                     pulseClip, animationShader, enableScriptedPulses);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (_stored?.Scenario != null)
+            {
                 _gpuInstances?.RequestDuel();
+                _stored.Scenario.Bind(_gpuInstances);
+            }
 #endif
         }
 
@@ -193,9 +196,21 @@ namespace CLAX.Rendering
                    camera.rect == new Rect(0f, 0f, 1f, 1f);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private void DiscardScenario(Camera camera, string reason)
+        {
+            _commands.Clear();
+            _stored.AbortSubmission(camera, reason);
+        }
+#endif
+
         private void RenderCamera(ScriptableRenderContext context, Camera camera)
         {
             bool executingInstances = false;
+            GpuInstanceRenderer agents = _gpuInstances;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            long ticket = 0;
+#endif
             BeginCameraRendering(context, camera);
             try
             {
@@ -209,6 +224,21 @@ namespace CLAX.Rendering
                     return;
                 }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                ArenaScenario scenario = Application.isPlaying && camera.cameraType == CameraType.Game
+                    ? _stored?.Scenario : null;
+                ticket = scenario?.Ticket ?? 0;
+                if (ticket != 0)
+                {
+                    agents = scenario.ActiveOwner;
+                    string fault = scenario.FrameFault(camera, ticket, agents, ScenarioBlock(camera));
+                    if (fault != null)
+                    {
+                        DiscardScenario(camera, fault);
+                        return;
+                    }
+                }
+#endif
                 bool hasCullingParameters = camera.TryGetCullingParameters(out var cullingParameters);
                 CullingResults cullingResults = default;
                 if (hasCullingParameters)
@@ -227,33 +257,40 @@ namespace CLAX.Rendering
                 bool native = eligible && _nativeLighting != null &&
                     _nativeLighting.TryPrepare(camera, _gpuInstances, cullingResults);
                 bool stored = eligible && _stored != null &&
-                    _stored.TryPrepare(camera, _gpuInstances, cullingResults);
+                    _stored.TryPrepare(camera, agents, cullingResults);
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                ArenaScenario scenario = stored && Application.isPlaying ? _stored.Scenario : null;
                 ArenaScenario.Sample? candidate = null;
-                if (scenario != null && (scenario.Owns || camera.CompareTag("MainCamera")))
+                if (stored && scenario != null && (scenario.Owns || camera.CompareTag("MainCamera")))
                 {
-                    BenchmarkSettings settings = _gpuInstances != null
-                        ? _gpuInstances.BenchmarkSettings : default;
-                    _stored.StageScenario(camera, settings, ScenarioBlock(camera));
-                    candidate = scenario.PreparedSample();
+                    _stored.StageScenario(camera, agents, ticket, ScenarioBlock(camera));
+                    candidate = scenario.Candidate;
+                }
+                if (ticket != 0 && (!stored || !scenario.Staged(ticket)))
+                {
+                    DiscardScenario(camera, "Missing stored scenario frame");
+                    return;
                 }
 #endif
                 context.SetupCameraProperties(camera);
                 GpuInstanceRenderer.Submission submission = default;
-                bool prepare = eligible && _gpuInstances != null;
+                bool prepare = eligible && agents != null;
                 executingInstances = (native || stored) && prepare;
-                bool recordedInstances = prepare && _gpuInstances.TryPrepareFrame(camera, _commands,
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (ticket != 0)
+                    executingInstances = false;
+#endif
+                bool recordedInstances = prepare && agents.TryPrepareFrame(camera, _commands,
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     candidate,
 #endif
                     out submission);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (recordedInstances && submission.duelError != null)
+                if (ticket != 0 && (!recordedInstances || submission.duelError != null))
                 {
-                    scenario.RejectCandidate(submission.duelError);
-                    candidate = scenario.Candidate;
+                    DiscardScenario(camera, submission.duelError ?? agents.BenchmarkFailure ??
+                        "Scenario agent preparation failed");
+                    return;
                 }
 #endif
                 if (prepare && !recordedInstances)
@@ -323,7 +360,7 @@ namespace CLAX.Rendering
                     }
 #endif
                     if (recordedInstances)
-                        _gpuInstances.RecordDraw(_commands, deferred, ref submission);
+                        agents.RecordDraw(_commands, deferred, ref submission);
 
                     if (native)
                         _nativeLighting.LightAndPresent(_commands, camera);
@@ -331,6 +368,13 @@ namespace CLAX.Rendering
                         _stored.Present(_commands, camera);
                 }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (ticket != 0 && (!scenario.Staged(ticket) || !ReferenceEquals(agents, scenario.ActiveOwner)))
+                {
+                    DiscardScenario(camera, "Scenario changed during recording");
+                    return;
+                }
+#endif
                 executingInstances = recordedInstances;
                 context.ExecuteCommandBuffer(_commands);
                 _commands.Clear();
@@ -339,10 +383,10 @@ namespace CLAX.Rendering
 
                 if (recordedInstances)
                 {
-                    _gpuInstances.ReportSubmitted(submission);
+                    agents.ReportSubmitted(submission);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     if (!_diagnosticRequested)
-                        BenchmarkProbe.Active?.SubmittedDraw(this, camera, _gpuInstances,
+                        BenchmarkProbe.Active?.SubmittedDraw(this, camera, agents,
                             submission.animation.tick);
 #endif
                 }
@@ -352,10 +396,10 @@ namespace CLAX.Rendering
                 else if (stored)
                 {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                    bool hasTick = recordedInstances && _gpuInstances.BenchmarkSettings.Rigid;
+                    bool hasTick = recordedInstances && agents.BenchmarkSettings.Rigid;
                     _stored.ReportSubmitted(recordedInstances ? submission.passName : "None", camera,
                         hasTick ? submission.animation.tick : -1L,
-                        _stored.Scenario != null ? ScenarioBlock(camera) : null);
+                        scenario != null ? ScenarioBlock(camera) : null, agents, ticket);
 #else
                     _stored.ReportSubmitted(recordedInstances ? submission.passName : "None", camera);
 #endif
@@ -374,13 +418,22 @@ namespace CLAX.Rendering
 #endif
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (camera.cameraType == CameraType.Game)
-                    _renderFailure ??= _gpuInstances?.BenchmarkFailure ?? error.Message;
+                if (ticket != 0)
+                    _stored.Scenario.Fail(error.Message);
+                else if (camera.cameraType == CameraType.Game)
+                    _renderFailure ??= agents?.BenchmarkFailure ?? error.Message;
 #endif
                 _stored?.AbortSubmission(camera);
                 if (executingInstances)
-                    _gpuInstances.InvalidateSubmission();
+                    agents.InvalidateSubmission();
                 _commands.Clear();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (ticket != 0 && !executingInstances)
+                {
+                    Debug.LogException(error);
+                    return;
+                }
+#endif
                 throw;
             }
             finally
@@ -388,6 +441,12 @@ namespace CLAX.Rendering
                 EndCameraRendering(context, camera);
             }
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal bool CoversStaticRanks(Camera camera, BenchmarkSettings settings) =>
+            _gpuInstances != null && _gpuInstances.BenchmarkSettings.Matches(settings) &&
+            _gpuInstances.CoversWide(camera, false);
+#endif
 
         protected override void Dispose(bool disposing)
         {

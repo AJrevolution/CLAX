@@ -68,6 +68,10 @@ namespace CLAX.Rendering
             if (settings.Ranks)
                 presentation.ValidateCapture();
             _case = Classify(settings, overview);
+            if (overview && _case >= 0 &&
+                (!(UnityEngine.Rendering.RenderPipelineManager.currentPipeline is ClaxRenderPipeline live) ||
+                 !live.CoversStaticRanks(camera, settings)))
+                throw new System.InvalidOperationException("Wide clips Ranks. Use a wider aspect for capture.");
             string label = _case < 0 ? "Other" : "ABCDEF"[_case].ToString();
             _key = $"{settings.Id(overview)}-R{++s_sequence:D3}";
             _setup = $"Case={label} {settings.LayoutInfo} Camera={settings.Shot(overview)} " +

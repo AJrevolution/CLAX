@@ -65,7 +65,10 @@ namespace CLAX.Rendering
                         gameObject.scene.path == "Assets/CLAX/Scenes/VulkanBringUp.unity" &&
                         GraphicsSettings.currentRenderPipeline is ClaxRenderPipelineAsset source &&
                         source.ScenarioRequested)
+                    {
+                        OriginalDeck = ArenaDeckLease.Find(gameObject.scene);
                         _arena = new ArenaScenarioControls(this, _camera);
+                    }
 #endif
                 }
             }
@@ -94,6 +97,8 @@ namespace CLAX.Rendering
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             _arena?.Dispose();
+            ReleaseView(_viewOwner);
+            OriginalDeck = null;
             _arena = null;
 #endif
             DisposeButton(ref _warm, OnCommand);
@@ -179,6 +184,7 @@ namespace CLAX.Rendering
         internal bool IsOverview => _activePreset == Preset.Overview;
         internal void SelectBenchmark(bool ranks, bool overview)
         {
+            _viewOwner = 0;
             if (!ranks || !overview)
             {
                 SelectOverview(overview);
@@ -271,13 +277,106 @@ namespace CLAX.Rendering
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private bool _arenaShot;
+        internal ArenaDeckLease OriginalDeck { get; private set; }
+        private long _viewOwner;
+        private Preset _savedPreset;
+        private bool _savedArena;
+        private View _before, _applied;
 
+        private readonly struct View
+        {
+            internal readonly Vector3 Position;
+            internal readonly Quaternion Rotation;
+            internal readonly float Fov, Near, Far;
+
+            internal View(Camera camera)
+            {
+                Position = camera.transform.position;
+                Rotation = camera.transform.rotation;
+                Fov = camera.fieldOfView;
+                Near = camera.nearClipPlane;
+                Far = camera.farClipPlane;
+            }
+
+            internal bool Matches(Camera camera) =>
+                camera && !camera.orthographic && !camera.usePhysicalProperties &&
+                camera.transform.position.Equals(Position) &&
+                camera.transform.rotation.Equals(Rotation) && camera.fieldOfView == Fov &&
+                camera.nearClipPlane == Near && camera.farClipPlane == Far;
+        }
+
+        internal bool OwnsView(long number) =>
+            number > 0 && _viewOwner == number && ConsumeToggle == null && _applied.Matches(_camera);
+
+        internal string AcquireView(ArenaScenario.Plan plan)
+        {
+            if (_viewOwner != 0 || ConsumeToggle != null || !_camera || _camera.orthographic ||
+                _camera.usePhysicalProperties || !isActiveAndEnabled)
+                return "Camera in use or unsupported lens";
+
+            _before = new View(_camera);
+            _savedPreset = _activePreset;
+            _savedArena = _arenaShot;
+            try
+            {
+                if (!plan.IsDense)
+                    SelectShot(plan.Shot);
+                else if (plan.Shot != ArenaShot.Arena)
+                    SelectBenchmark(true, plan.Shot == ArenaShot.Overview);
+                else
+                {
+                    SetView(new Vector3(8f, 6f, -11f), new Vector3(0f, 0.65f, 4f), 42f);
+                    _camera.farClipPlane = 180f;
+                    _arenaShot = true;
+                }
+            }
+            finally
+            {
+                _applied = new View(_camera);
+                _viewOwner = plan.Number;
+            }
+
+            Matrix4x4 projection = Matrix4x4.Perspective(_applied.Fov,
+                (float)_camera.pixelWidth / _camera.pixelHeight, _applied.Near, _applied.Far);
+            Matrix4x4 view = Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) *
+                Matrix4x4.TRS(_applied.Position, _applied.Rotation, Vector3.one).inverse;
+            Matrix4x4 culling = _camera.projectionMatrix * _camera.worldToCameraMatrix;
+            for (int i = 0; i < 16; i++)
+                if (!(Mathf.Abs(_camera.projectionMatrix[i] - projection[i]) <= 0.0001f &&
+                    Mathf.Abs(_camera.worldToCameraMatrix[i] - view[i]) <= 0.0001f &&
+                    Mathf.Abs(_camera.cullingMatrix[i] - culling[i]) <= 0.0001f))
+                    return "Unexpected camera matrices";
+            return null;
+        }
+
+        internal void ReleaseView(long number)
+        {
+            if (number <= 0 || _viewOwner != number)
+                return;
+            _viewOwner = 0;
+            if (!_camera || ConsumeToggle != null)
+                return;
+
+            _activePreset = _savedPreset;
+            _arenaShot = _savedArena;
+            if (transform.position.Equals(_applied.Position))
+                transform.position = _before.Position;
+            if (transform.rotation.Equals(_applied.Rotation))
+                transform.rotation = _before.Rotation;
+            if (!_camera.usePhysicalProperties && _camera.fieldOfView == _applied.Fov)
+                _camera.fieldOfView = _before.Fov;
+            if (_camera.nearClipPlane == _applied.Near)
+                _camera.nearClipPlane = _before.Near;
+            if (_camera.farClipPlane == _applied.Far)
+                _camera.farClipPlane = _before.Far;
+        }
         internal StadiumView Stadium => _arena?.Stadium;
         internal ArenaShot CurrentShot => _arenaShot ? ArenaShot.Arena :
             IsOverview ? ArenaShot.Overview : ArenaShot.Reference;
 
         internal void SelectShot(ArenaShot shot)
         {
+            _viewOwner = 0;
             if (shot != ArenaShot.Arena)
             {
                 SelectOverview(shot == ArenaShot.Overview);
@@ -292,6 +391,7 @@ namespace CLAX.Rendering
         private void ApplyPreset(Preset preset)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            _viewOwner = 0;
             _arenaShot = false;
 #endif
             _activePreset = preset;

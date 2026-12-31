@@ -11,7 +11,20 @@ namespace CLAX.Rendering
     internal sealed class ArenaScenario
     {
         internal enum Workload { Quiet, Field, Burst }
-        internal enum Formation { Classic, Duel }
+        internal enum Formation { Classic, Duel, Muster512, Muster2048 }
+
+        internal static bool IsMuster(Formation choice) =>
+            choice == Formation.Muster512 || choice == Formation.Muster2048;
+
+        internal static int Population(Formation choice, int source) => choice switch
+        {
+            Formation.Classic => source,
+            Formation.Duel => 32,
+            Formation.Muster512 => 512,
+            Formation.Muster2048 => 2048,
+            _ => 0
+        };
+
         internal enum Operation { Preview, Run }
         internal enum Request { Poll, Open, Preview, Run, Cancel, Manual, Interrupt, Detach }
         internal enum Phase { Hold, Arm, Preview, Warm, Window, Close }
@@ -24,6 +37,7 @@ namespace CLAX.Rendering
 
         static ArenaScenario() { }
 
+        private static readonly ProfilerMarker[] MusterStarts = new ProfilerMarker[72];
         private static readonly ProfilerMarker[] Starts = BuildStarts();
 
         private static ProfilerMarker[] BuildStarts()
@@ -50,8 +64,24 @@ namespace CLAX.Rendering
 #endif
                 markers[slot++] = new ProfilerMarker(name);
             }
+
+            int dense = 0;
+            string[] populations = { "Muster512", "Muster2048" };
+            string[] views = { "REF", "WIDE", "LINE" };
+            foreach (string look in looks)
+            foreach (string population in populations)
+            foreach (string work in workloads)
+            foreach (string view in views)
+            {
+                string name = $"CLAX Demo Begin {work} {view} {population}{look}";
 #if UNITY_EDITOR
-            if (slot != 144 || names.Count != 144)
+                if (!names.Add(name))
+                    throw new InvalidOperationException($"Duplicate marker {name}");
+#endif
+                MusterStarts[dense++] = new ProfilerMarker(name);
+            }
+#if UNITY_EDITOR
+            if (slot != 144 || dense != 72 || names.Count != 216)
                 throw new InvalidOperationException("Incomplete scenario marker table.");
 #endif
             return markers;
@@ -74,7 +104,10 @@ namespace CLAX.Rendering
             internal readonly Formation Movement;
             internal bool Duel => Movement == Formation.Duel;
             internal bool Wave => Duel && Environment == ArenaEnvironment.Stadium && Work != Workload.Quiet;
-            internal int Score => Duel ? DuelScore.Revision : 0;
+            internal bool IsDense => IsMuster(Movement);
+            internal readonly int Count, Score, LayoutRevision;
+            internal readonly string View;
+            internal string Venue => IsDense ? "OpenDeck" : Environment.ToString();
             internal readonly LightingLook Look;
             internal readonly long Number;
             internal readonly Workload Work;
@@ -82,12 +115,11 @@ namespace CLAX.Rendering
             internal readonly ArenaShot Shot;
             internal readonly int Baked;
             internal readonly Operation Action;
-            internal string View => Shot == ArenaShot.Arena ? "ARN" :
-            Shot == ArenaShot.Overview ? "OVR" : "REF";
+
             internal string Crowd => Environment != ArenaEnvironment.Stadium ? "Off" :
                 Wave ? "Wave" : "Static";
 
-            internal Plan(long number, Selection selection, Operation action, int baked)
+            internal Plan(long number, Selection selection, Operation action, int baked, int sourceCount = 32)
             {
                 Number = number;
                 Work = selection.Work;
@@ -97,6 +129,12 @@ namespace CLAX.Rendering
                 Look = selection.Look;
                 Action = action;
                 Baked = baked;
+                bool dense = IsMuster(selection.Movement);
+                Count = Population(selection.Movement, sourceCount);
+                Score = dense ? 1 : selection.Movement == Formation.Duel ? DuelScore.Revision : 0;
+                LayoutRevision = dense ? 1 : 0;
+                View = selection.Shot == ArenaShot.Arena ? (dense ? "LINE" : "ARN") :
+                    selection.Shot == ArenaShot.Overview ? (dense ? "WIDE" : "OVR") : "REF";
             }
         }
 
@@ -114,8 +152,9 @@ namespace CLAX.Rendering
 
             internal bool Playback => Run.Number > 0 && Local >= 0 && Local < ArenaFieldEvents.EndTick &&
                 (PhaseId == Phase.Preview || PhaseId == Phase.Warm || PhaseId == Phase.Window);
-            
+
             internal bool Moves => Playback && Run.Duel;
+            internal bool Musters => Playback && Run.IsDense;
 
             internal Sample(Plan run, int frame, Phase phase, long tick, int cycle, int local, Ages authored)
             {
@@ -153,10 +192,18 @@ namespace CLAX.Rendering
             internal readonly GraphicsFormat Field, Depth;
             private readonly int _targetVersion, _fieldVersion, _bufferVersion;
 
-            internal Setup(BenchmarkSettings agents, RenderTexture depth, GraphicsFormat field,
+            internal readonly GpuInstanceRenderer Owner;
+            internal readonly long Generation, Ticket;
+            internal readonly int PassIndex;
+
+            internal Setup(GpuInstanceRenderer owner, long ticket, RenderTexture depth, GraphicsFormat field,
                 int capacity, int targetVersion, int fieldVersion, int bufferVersion)
             {
-                Agents = agents;
+                Owner = owner;
+                Agents = owner?.BenchmarkSettings ?? default;
+                Generation = owner?.ResourceGeneration ?? 0;
+                PassIndex = owner?.GeometryIndex ?? -1;
+                Ticket = ticket;
                 Width = depth.width;
                 Height = depth.height;
                 Capacity = capacity;
@@ -167,7 +214,26 @@ namespace CLAX.Rendering
                 _bufferVersion = bufferVersion;
             }
 
+            internal Setup(Setup targets, GpuInstanceRenderer owner, long ticket)
+            {
+                Owner = owner;
+                Agents = owner.BenchmarkSettings;
+                Generation = owner.ResourceGeneration;
+                PassIndex = owner.GeometryIndex;
+                Ticket = ticket;
+                Width = targets.Width;
+                Height = targets.Height;
+                Capacity = targets.Capacity;
+                Field = targets.Field;
+                Depth = targets.Depth;
+                _targetVersion = targets._targetVersion;
+                _fieldVersion = targets._fieldVersion;
+                _bufferVersion = targets._bufferVersion;
+            }
+
             internal bool Matches(Setup other) =>
+                ReferenceEquals(Owner, other.Owner) && Generation == other.Generation &&
+                PassIndex == other.PassIndex && Ticket == other.Ticket &&
                 Agents.Matches(other.Agents) && Width == other.Width && Height == other.Height &&
                 Capacity == other.Capacity && Depth == other.Depth && Field == other.Field &&
                 _targetVersion == other._targetVersion && _fieldVersion == other._fieldVersion &&
@@ -197,7 +263,13 @@ namespace CLAX.Rendering
         private Camera _target;
         private DiagnosticCameraPresets _presets;
         private StadiumView _venue;
-        private Setup _prepared, _latest, _frozen;
+        private Setup _prepared, _latest, _expected, _frozen;
+        private GpuInstanceRenderer _source, _smallRanks, _largeRanks;
+        private ArenaDeckLease _deck;
+        private bool _restricted;
+        private Matrix4x4 _culling;
+        private long _lastAnimation = -1;
+
         private string _pass, _armedPass, _id, _last, _fault;
         private Plan _plan;
         private Matrix4x4 _view, _projection;
@@ -218,45 +290,82 @@ namespace CLAX.Rendering
         internal bool DuelActive => Running && _plan.Duel;
         private int _claimedFrame = -1;
 
+        internal void Bind(GpuInstanceRenderer source) => _source = source;
+
+        internal void DisposeRenderers()
+        {
+            _smallRanks?.Dispose();
+            _largeRanks?.Dispose();
+            _smallRanks = _largeRanks = null;
+        }
+
+        private GpuInstanceRenderer SelectOwner()
+        {
+            if (!_plan.IsDense)
+                return _source;
+            if (_plan.Count == 512)
+                return _smallRanks ??= _source.CreateMuster(512);
+            if (_plan.Count == 2048)
+                return _largeRanks ??= _source.CreateMuster(2048);
+            throw new InvalidOperationException("Invalid Muster count");
+        }
+
         internal bool ClaimCamera(Camera camera)
         {
             if (!Owns)
                 return true;
-            if (OtherCamera(camera) || _claimedFrame == Time.frameCount)
+            if (OtherCamera(camera))
                 return false;
+            if (_claimedFrame == Time.frameCount)
+            {
+                if (Running)
+                    Fail("Duplicate camera submission");
+                return false;
+            }
             _claimedFrame = Time.frameCount;
             return true;
         }
 
-        internal Sample? PreparedSample()
+        internal long Ticket => Running ? _plan.Number : 0;
+        internal GpuInstanceRenderer ActiveOwner => Running ? _expected.Owner : _source;
+
+        internal string FrameFault(Camera camera, long ticket, GpuInstanceRenderer owner, string blocked)
         {
-            if (!Owns)
-                return null;
-            Sample? current = Candidate;
-            if (!current.HasValue || (Running && current.Value.Run.Number != _plan.Number))
-                RejectCandidate("Missing or stale arena sample");
-            return Candidate;
+            if (!Running || ticket <= 0 || ticket != Ticket || owner == null ||
+                !ReferenceEquals(owner, _expected.Owner) || _claimedFrame != Time.frameCount)
+                return "Scenario owner or plan changed";
+            Setup required = _state == State.Arming ? _expected : _frozen;
+            if (required.Generation != owner.ResourceGeneration || required.Agents.Count != _plan.Count ||
+                !required.Agents.Matches(owner.BenchmarkSettings) || required.Agents.Ranks != _plan.IsDense)
+                return "Renderer generation or settings changed";
+            return blocked ?? CameraFault(camera) ?? owner.ScenarioFault(_plan.IsDense, required.PassIndex);
         }
 
-        internal void RejectCandidate(string reason) => Recover(Time.frameCount, reason);
+        internal bool Staged(long ticket) => ticket == Ticket && Candidate.HasValue &&
+            Candidate.Value.Run.Number == ticket && _prepared.Ticket == ticket;
+
         internal Sample? Candidate => _candidate.HasValue && _candidate.Value.Frame == Time.frameCount
             ? _candidate : null;
         internal bool AcceptsManual(Camera camera) => !Owns && camera == _target &&
             _confirmed >= 0 && _confirmed >= Time.frameCount - 1 && _fault == null;
-        internal bool OtherCamera(Camera camera) => Owns && _target && camera != _target;
+        internal bool OtherCamera(Camera camera) => Owns && (!_target || camera != _target);
 
         private string CameraFault(Camera camera)
         {
             if (!camera || camera != _target || !camera.isActiveAndEnabled)
                 return "Camera unavailable";
             if (!_presets || !_presets.isActiveAndEnabled || _presets.CurrentShot != _plan.Shot ||
-                camera.gameObject.scene != _scene || _venue == null || _presets.Stadium != _venue)
+                !_presets.OwnsView(_plan.Number) || camera.gameObject.scene != _scene || !_scene.isLoaded ||
+                _venue == null || _presets.Stadium != _venue)
                 return "Camera or venue owner changed";
-            if (camera.pixelWidth != _frozen.Width || camera.pixelHeight != _frozen.Height)
+            if (camera.pixelWidth != _expected.Width || camera.pixelHeight != _expected.Height)
                 return "Size changed";
             if (camera.cullingMask != _mask || !camera.worldToCameraMatrix.Equals(_view) ||
-                !camera.projectionMatrix.Equals(_projection))
+                !camera.projectionMatrix.Equals(_projection) || !camera.cullingMatrix.Equals(_culling))
                 return "View or projection changed";
+            if (_plan.IsDense && (_deck == null || _deck != _presets.OriginalDeck ||
+                !_deck.Matches(true) || (_mask & _deck.LayerBit) == 0))
+                return "Expanded deck changed";
             return _venue.Check(_plan.Environment, true, _plan.Duel);
         }
 
@@ -272,7 +381,7 @@ namespace CLAX.Rendering
                 failure = "Invalid clock";
             if (_state == State.Arming)
             {
-                if (failure == null && now - _armedAt >= 2.0)
+                if (failure == null && Time.realtimeSinceStartupAsDouble - _armedAt >= 2.0)
                     failure = "No arming submission in 2 s";
             }
             else if (_confirmed < frame - 1)
@@ -318,15 +427,33 @@ namespace CLAX.Rendering
             return new Status(_state == State.Panel, Running, _latest, unavailable, _last);
         }
 
-        private static string SelectionBlock(DiagnosticCameraPresets presets, Selection selection,
-            string duelBlock)
+        private string SelectionBlock(DiagnosticCameraPresets presets, Selection selection, string duelBlock)
         {
+            if (!presets || !presets.isActiveAndEnabled || presets.ConsumeToggle != null)
+                return "Camera owner unavailable";
+            if ((uint)selection.Work > (uint)Workload.Burst || (uint)selection.Shot > (uint)ArenaShot.Arena ||
+                (uint)selection.Environment > (uint)ArenaEnvironment.Stadium ||
+                Population(selection.Movement, _latest.Agents.Count) <= 0)
+                return "Choose a valid workload, venue, movement and shot";
+            if (IsMuster(selection.Movement))
+            {
+                if (selection.Environment != ArenaEnvironment.Classic)
+                    return "Muster requires the open deck";
+                var deck = presets.OriginalDeck;
+                if (deck == null || !deck.Matches(false) || (deck.LayerBit & _target.cullingMask) == 0)
+                    return "Original Arena Deck unavailable";
+                int count = Population(selection.Movement, 32);
+                string reason = _source.MusterBlock(count) ??
+                    (count == 512 ? _smallRanks : _largeRanks)?.BenchmarkFailure;
+                if (reason != null)
+                    return reason;
+            }
             if (!ArenaLightingScore.Valid(selection.Look))
                 return "Choose a valid lighting look";
-        
+
             if (selection.Movement == Formation.Duel && duelBlock != null)
                 return duelBlock;
-        
+
             return presets.Stadium == null ? "Venue owner unavailable" :
                 presets.Stadium.Check(selection.Environment, false, selection.Movement == Formation.Duel);
         }
@@ -337,7 +464,9 @@ namespace CLAX.Rendering
                 return blocked;
             if (_fault != null)
                 return _fault;
-            if (_target != camera || _confirmed < 0 || _confirmed < frame - 1)
+            if (Running || !_target || _target != camera || _confirmed < 0 || _confirmed < frame - 1 ||
+                _source == null || !ReferenceEquals(_latest.Owner, _source) || _latest.Ticket != 0 ||
+                _latest.Generation != _source.ResourceGeneration)
                 return "Awaiting camera submission";
             if (_latest.Width != camera.pixelWidth || _latest.Height != camera.pixelHeight)
                 return "Awaiting new size";
@@ -348,6 +477,13 @@ namespace CLAX.Rendering
 
         private void Hold(bool panel)
         {
+            _deck?.Restore();
+            _deck = null;
+            _venue?.Hide();
+            if (_presets)
+                _presets.ReleaseView(_plan.Number);
+            _prepared = _expected = _frozen = default;
+            _pass = _armedPass = null;
             _state = panel ? State.Panel : State.Manual;
             _manual.Reset();
             _candidate = null;
@@ -365,43 +501,81 @@ namespace CLAX.Rendering
             _presets = presets;
             _venue = presets.Stadium;
             int baked = selection.Environment == ArenaEnvironment.Stadium ? _venue.Baked : 0;
-            _plan = new Plan(++s_sequence, selection, timed ? Operation.Run : Operation.Preview, baked);
-            _id = $"{_plan.Environment}-{_plan.Work}-{_plan.View}-{_plan.Movement}-R{_plan.Number:D3}";
-            _frozen = _latest;
-            _armedPass = _pass;
-            _lastTime = _armedAt = now;
+            _plan = new Plan(++s_sequence, selection, timed ? Operation.Run : Operation.Preview,
+                baked, _latest.Agents.Count);
+            _id = $"{_plan.Venue}-{_plan.Work}-{_plan.View}-{_plan.Movement}-R{_plan.Number:D3}";
+            _expected = _frozen = _prepared = default;
+            _restricted = false;
+            _armedPass = null;
+            _lastTime = now;
+            _lastAnimation = -1;
+            _last = null;
             _started = false;
             _cycle = _beginFrame = _confirmed = -1;
             _lastTick = _firstAnimation = -1;
             _state = State.Arming;
-            LogConfiguration();
-
-            ArenaShot old = presets.CurrentShot;
             string failure;
             try
             {
-                failure = _venue.Apply(_plan.Environment);
-                if (failure == null)
-                {
-                    presets.SelectShot(_plan.Shot);
-                    _view = camera.worldToCameraMatrix;
-                    _projection = camera.projectionMatrix;
-                    _mask = camera.cullingMask;
-                    _scene = camera.gameObject.scene;
-                    failure = CameraFault(camera);
-                }
+                failure = PrepareRun(camera);
             }
             catch (Exception error)
             {
                 failure = error.Message;
             }
-            if (failure == null)
-                return;
 
-            _venue.Hide();
-            if (presets && camera)
-                presets.SelectShot(old);
-            Fail(failure);
+            if (failure != null)
+                Fail(failure);
+            else
+                _armedAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private string PrepareRun(Camera camera)
+        {
+            if (!_plan.IsDense && _plan.Count != _latest.Agents.Count)
+                return "Unexpected source count";
+            if (_plan.IsDense && _plan.Action == Operation.Run && _latest.Agents.Tick != -1)
+                return "Use live animation for timed Muster";
+
+            GpuInstanceRenderer owner = SelectOwner();
+            var intended = _latest.Agents;
+            intended.Count = _plan.Count;
+            intended.Ranks = _plan.IsDense;
+            string reason = owner.PrepareScenario(intended, _plan.IsDense);
+            if (reason != null)
+                return reason;
+            _expected = new Setup(_latest, owner, _plan.Number);
+            _mask = camera.cullingMask;
+            _scene = camera.gameObject.scene;
+
+            reason = _venue.Apply(_plan.Environment);
+            if (reason != null)
+                return reason;
+            if (_plan.IsDense)
+            {
+                var deck = _presets.OriginalDeck;
+                if (deck == null || !deck.CanAcquire(camera))
+                    return "Check original Arena Deck and camera mask";
+                _deck = deck;
+                _deck.Expand();
+            }
+            reason = _presets.AcquireView(_plan);
+            if (reason != null)
+                return reason;
+            _view = camera.worldToCameraMatrix;
+            _projection = camera.projectionMatrix;
+            _culling = camera.cullingMatrix;
+            reason = CameraFault(camera);
+            if (reason != null)
+                return reason;
+            if (_plan.View == "WIDE" && !owner.CoversWide(camera, true))
+            {
+                if (_plan.Action == Operation.Run)
+                    return "Wide clips Muster. Use a wider aspect";
+                _restricted = true;
+                Debug.LogWarning($"[CLAX][Demo] ID={_id} Restricted Wide preview");
+            }
+            return null;
         }
 
         internal void Stage(Camera camera, Setup setup, string blocked)
@@ -412,12 +586,21 @@ namespace CLAX.Rendering
 
             int frame = Time.frameCount;
             if (_candidate.HasValue && _candidate.Value.Frame == frame)
+            {
+                Fail("Duplicate staged frame");
                 return;
+            }
 
             double now = Time.unscaledTimeAsDouble;
+            bool active = Running;
             Watch(camera, frame, now, blocked);
-            if (Running && !_frozen.Matches(setup))
-                Fail("Targets, buffers or settings changed");
+            if (active && !Running)
+                return;
+            if (Running && !(_state == State.Arming ? _expected : _frozen).Matches(setup))
+            {
+                Fail("Targets, owner or settings changed");
+                return;
+            }
 
             _candidateTime = now;
             if (_state == State.Panel || _state == State.Arming)
@@ -430,7 +613,7 @@ namespace CLAX.Rendering
             double ticks = _started ? Math.Floor((now - _origin) * ArenaFieldEvents.Rate) : 0.0;
             if (!Finite(ticks) || ticks < 0.0 || ticks >= long.MaxValue)
             {
-                Recover(frame, "Tick outside clock range");
+                Fail("Tick outside clock range");
                 return;
             }
 
@@ -440,48 +623,56 @@ namespace CLAX.Rendering
                 bool timed = _plan.Action == Operation.Run;
                 if (_cycle != (timed ? Cycles : 0) || (timed && _beginFrame < 0))
                 {
-                    Recover(frame, "Incomplete cycle coverage");
+                    Fail("Incomplete cycle coverage");
                     return;
                 }
             }
             else if (next.Cycle < _cycle || next.Cycle > _cycle + 1)
             {
-                Recover(frame, "Skipped cycle");
+                Fail("Skipped cycle");
                 return;
             }
 
             _candidate = next;
         }
 
-        private void Recover(int frame, string reason)
-        {
-            Fail(reason);
-            _candidate = new Sample(default, frame, Phase.Hold, -1, -1, -1, Idle);
-        }
-
-        internal void Confirm(Camera camera, string pass, long animationTick, string blocked)
+        internal void Confirm(Camera camera, Setup actual, string pass, long animationTick, string blocked)
         {
             int frame = Time.frameCount;
             if (_confirmed == frame && _target == camera)
+            {
+                if (Running)
+                    Fail("Duplicate submission");
                 return;
+            }
 
             if (Running)
             {
-                string failure = blocked ?? CameraFault(camera);
-                if (failure == null && pass != _armedPass)
-                    failure = "Agent pass changed";
-                if (failure == null && (!_candidate.HasValue || _candidate.Value.Frame != frame ||
-                    _candidate.Value.Run.Number != _plan.Number))
-                    failure = "Missing staged sample";
+                string failure = FrameFault(camera, actual.Ticket, actual.Owner, blocked);
+                bool arm = _state == State.Arming;
+                Setup required = arm ? _expected : _frozen;
+                if (failure == null && (!Staged(actual.Ticket) || !_prepared.Matches(actual) ||
+                    !required.Matches(actual) || (_candidate.Value.PhaseId == Phase.Arm) != arm ||
+                    pass != (arm ? actual.Owner.GeometryPass : _armedPass) || animationTick < 0 ||
+                    animationTick < _lastAnimation))
+                    failure = "Unverified scenario submission";
+                if (failure == null && arm && Time.realtimeSinceStartupAsDouble - _armedAt >= 2.0)
+                    failure = "Late arming submission";
                 if (failure != null)
                 {
                     Fail(failure);
                     return;
                 }
+                _lastAnimation = animationTick;
+            }
+            else if (actual.Ticket != 0 || !ReferenceEquals(actual.Owner, _source))
+            {
+                Fail("Stale submission");
+                return;
             }
 
             _target = camera;
-            _latest = _prepared;
+            _latest = actual;
             _pass = pass;
             _confirmed = frame;
             _fault = blocked;
@@ -492,7 +683,10 @@ namespace CLAX.Rendering
             _lastTime = _candidateTime;
             if (sample.PhaseId == Phase.Arm)
             {
+                _frozen = actual;
+                _armedPass = pass;
                 _state = State.Playing;
+                LogConfiguration();
                 return;
             }
 
@@ -501,8 +695,7 @@ namespace CLAX.Rendering
                 if (_beginFrame >= 0)
                     Mark(End);
                 Stop("Complete", null, true);
-                _candidate = sample;
-                _confirmed = frame;
+
                 return;
             }
 
@@ -549,6 +742,11 @@ namespace CLAX.Rendering
         {
             int venue = _plan.Environment == ArenaEnvironment.Stadium ? 9 : 0;
             int shot = _plan.Shot == ArenaShot.Arena ? 2 : _plan.Shot == ArenaShot.Overview ? 1 : 0;
+            if (_plan.IsDense)
+            {
+                int population = _plan.Count == 2048 ? 9 : 0;
+                return MusterStarts[18 * (int)_plan.Look + population + 3 * (int)_plan.Work + shot];
+            }
             int movement = _plan.Duel ? 18 : 0;
             return Starts[36 * (int)_plan.Look + movement + venue + 3 * (int)_plan.Work + shot];
         }
@@ -562,17 +760,25 @@ namespace CLAX.Rendering
         private static string Number(long n) =>
             n < 0 ? "NA" : n.ToString(CultureInfo.InvariantCulture);
 
-        private void LogConfiguration()
+        private string Configuration()
         {
-            BenchmarkSettings a = _frozen.Agents;
-            Debug.Log($"[CLAX][Demo] ID={_id} Action={_plan.Action} Mode=13 Workload={_plan.Work} " +
-                $"Camera={_plan.View} Environment={_plan.Environment} Movement={_plan.Movement} Score={_plan.Score} " +
+            string request = $"ID={_id} Action={_plan.Action} Mode=13 Workload={_plan.Work} " +
+                $"Camera={_plan.View} Environment={_plan.Venue} Movement={_plan.Movement} Score={_plan.Score} " +
+                $"MovementRevision={_plan.Score} LayoutRevision={_plan.LayoutRevision} " +
                 $"Lighting={_plan.Look} LightingRevision={ArenaLightingScore.Revision} " +
-                $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} " +
-                $"Size={_frozen.Width}x{_frozen.Height} Requested={a.Count} Pass={_armedPass} " +
+                $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={_plan.Count} ";
+            if (_armedPass == null)
+                return request + "Submitted=Unavailable";
+
+            var a = _frozen.Agents;
+            return request + $"Submitted={a.Count} Visible={(a.Culling ? "GPU" : "Fixed")} {a.LayoutInfo} " +
+                $"Generation={_frozen.Generation} Pass={_armedPass} PassIndex={_frozen.PassIndex} " +
+                $"Size={_frozen.Width}x{_frozen.Height} Restricted={_restricted} " +
                 $"Culling={a.Culling} Motion={a.Motion} Rigid={a.Rigid} Pulses={a.Pulses} " +
-                $"Override={a.Tick} Capacity={_frozen.Capacity} Field={_frozen.Field} Depth={_frozen.Depth}");
+                $"Override={a.Tick} Capacity={_frozen.Capacity} Field={_frozen.Field} Depth={_frozen.Depth}";
         }
+
+        private void LogConfiguration() => Debug.Log($"[CLAX][Demo] {Configuration()}");
 
         private void Stop(string result, string reason, bool complete)
         {
@@ -587,17 +793,12 @@ namespace CLAX.Rendering
                 ? (stop - _beginTime).ToString("F3", CultureInfo.InvariantCulture) : "NA";
             string detail = complete ? (preview ? "Preview complete" : $"Complete · {window} s")
                 : $"{result} · {reason}";
-            _last = $"{_plan.Environment} | {_plan.Work} | {_plan.View} | {_plan.Movement} | " +
+            if (_restricted)
+                detail += " (restricted Wide)";
+            _last = $"{_plan.Venue} | {_plan.Work} | {_plan.View} | {_plan.Movement} | " +
                 $"{ArenaLightingScore.Label(_plan.Look)} | {detail}";
-            BenchmarkSettings a = _frozen.Agents;
-            Debug.Log($"[CLAX][Demo] ID={_id} Result={result} Reason={reason ?? "None"} " +
-                $"Environment={_plan.Environment} Camera={_plan.View} Workload={_plan.Work} " +
-                $"Movement={_plan.Movement} Score={_plan.Score} " +
-                $"Lighting={_plan.Look} LightingRevision={ArenaLightingScore.Revision} " +
-                $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={a.Count} " +
-                $"Size={_frozen.Width}x{_frozen.Height} Pass={_armedPass} Motion={a.Motion} " +
-                $"Rigid={a.Rigid} Pulses={a.Pulses} Override={a.Tick} Culling={a.Culling} " +
-                $"Capacity={_frozen.Capacity} Field={_frozen.Field} Depth={_frozen.Depth} " +
+            Debug.Log($"[CLAX][Demo] {Configuration()} Result={result} Reason={reason ?? "None"} " +
+                $"LastAnimationTick={Number(_lastAnimation)} " +
                 $"BeginFrame={Number(_beginFrame)} EndFrame={Number(complete && !preview ? Time.frameCount : -1)} " +
                 $"WindowSeconds={window} ElapsedSeconds={seconds} LastTick={Number(_lastTick)} " +
                 $"FirstAnimationTick={Number(_firstAnimation)} LastCycle={Number(_cycle)}");

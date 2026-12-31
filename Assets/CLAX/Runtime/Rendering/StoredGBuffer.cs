@@ -52,16 +52,19 @@ namespace CLAX.Rendering
         internal readonly ArenaScenario Scenario;
         private int _targetVersion;
 
-        internal void StageScenario(Camera camera, BenchmarkSettings agents, string blocked)
-        {
-            var setup = new ArenaScenario.Setup(agents, _targets.D, _field.ActualFormat,
+        private ArenaScenario.Setup Snapshot(GpuInstanceRenderer owner, long ticket) =>
+            new ArenaScenario.Setup(owner, ticket, _targets.D, _field.ActualFormat,
                 _particles.Slots, _targetVersion, _field.TextureVersion, _particles.BufferVersion);
-            Scenario.Stage(camera, setup, blocked);
+
+        internal void StageScenario(Camera camera, GpuInstanceRenderer owner, long ticket, string blocked)
+        {
+            Scenario.Stage(camera, Snapshot(owner, ticket), blocked);
         }
 #endif
         private Camera _eventCamera;
         private bool _eventReported;
-        private readonly int _count;
+        private readonly int _sourceCount;
+        private int _activeCount;
 
         private Targets _targets;
         private int _consumerPass;
@@ -103,7 +106,7 @@ namespace CLAX.Rendering
             _normalFormat = view == StoredGBufferView.CompactLit ? CompactNormalFormat : SurfaceFormat;
             _octKeyword = GlobalKeyword.Create("CLAX_G1_OCT8");
             _debug = debug;
-            _count = count;
+            _sourceCount = count;
             _lighting = lighting;
             if (UsesEvents(view))
                 _events = new ArenaFieldEvents();
@@ -165,6 +168,11 @@ namespace CLAX.Rendering
 
         internal bool TryPrepare(Camera camera, GpuInstanceRenderer agents, CullingResults culling)
         {
+            _activeCount = _sourceCount;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null && agents != null)
+                _activeCount = agents.BenchmarkSettings.Count;
+#endif
             if (IsLit && !DeferredFrame.SupportsProjection(camera))
             {
                 if (!_unsupportedProjection)
@@ -257,7 +265,7 @@ namespace CLAX.Rendering
                     return Reject("Assign the supported CLAX/GBufferDebug material.");
                 if (!ResolvePrograms())
                     return false;
-                if (!DeferredFrame.GeometryReady(camera, _count, agents, out string reason))
+                if (!DeferredFrame.GeometryReady(camera, _activeCount, agents, out string reason))
                     return Reject(reason);
 
                 var next = new Targets();
@@ -328,6 +336,13 @@ namespace CLAX.Rendering
 
         internal bool Reject(string reason)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Scenario != null && Scenario.Ticket > 0)
+            {
+                Scenario.Fail(reason);
+                return false;
+            }
+#endif
             if (!_failed)
                 Debug.LogWarning($"{Prefix} SKIPPED; View={_view}; Size={_width}x{_height}; " +
                     $"{reason} Using forward path.");
@@ -441,7 +456,7 @@ namespace CLAX.Rendering
             cmd.DrawProcedural(Matrix4x4.identity, _debug, pass, MeshTopology.Triangles, 3, 1, block);
         }
 
-        internal void AbortSubmission(Camera camera)
+        internal void AbortSubmission(Camera camera, string reason = "Submission aborted")
         {
             _field?.AbortSubmission();
             _particles?.AbortSubmission();
@@ -449,7 +464,7 @@ namespace CLAX.Rendering
                 return;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (Scenario != null && !Scenario.OtherCamera(camera))
-                Scenario.Fail("Submission aborted");
+                Scenario.Fail(reason);
 #endif
             if (!_eventCamera || _eventCamera == camera)
             {
@@ -459,7 +474,8 @@ namespace CLAX.Rendering
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        internal void ReportSubmitted(string pass, Camera camera, long animationTick, string blocked)
+        internal void ReportSubmitted(string pass, Camera camera, long animationTick, string blocked,
+            GpuInstanceRenderer owner, long ticket)
 #else
         internal void ReportSubmitted(string pass, Camera camera)
 #endif
@@ -475,9 +491,9 @@ namespace CLAX.Rendering
                 if (!_eventCamera || !_eventCamera.isActiveAndEnabled)
                     _eventCamera = camera;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (Scenario != null && (Scenario.Owns || camera.CompareTag("MainCamera")) &&
+                if (Scenario != null && (ticket != 0 || Scenario.Owns || camera.CompareTag("MainCamera")) &&
                     !Scenario.OtherCamera(camera))
-                    Scenario.Confirm(camera, pass, animationTick,
+                    Scenario.Confirm(camera, Snapshot(owner, ticket), pass, animationTick,
                         _eventCamera == camera ? blocked : "Input camera changed");
 #endif
                 if (_eventReported)
@@ -512,7 +528,7 @@ namespace CLAX.Rendering
                 $"G1={_targets.Normal.name}/{_targets.Normal.graphicsFormat}; " +
                 $"D={_targets.D.name}/{_targets.D.depthStencilFormat}; " +
                 $"DepthChoice={_targets.DepthChoice}; ReversedZ={SystemInfo.usesReversedZBuffer}; " +
-                $"AgentPass={pass}; RequestedCount={_count}; Consumer={ConsumerName}{output}{lights}");
+                $"AgentPass={pass}; SourceCount={_sourceCount}; RequestedCount={_activeCount}; Consumer={ConsumerName}{output}{lights}");
         }
 
         private void Release(bool disposing = false)
@@ -554,6 +570,9 @@ namespace CLAX.Rendering
             UnityEditor.EditorApplication.playModeStateChanged -= OnPlayMode;
 #endif
             Release(disposing: true);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            Scenario?.DisposeRenderers();
+#endif
         }
 
         private sealed class Targets : IDisposable

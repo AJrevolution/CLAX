@@ -17,7 +17,7 @@ namespace CLAX.Rendering
     {
         None, Quiet, Field, Burst, Classic, Stadium, ClassicMotion, Duel,
         Reference, Overview, Arena, ClassicLight, Foundry, Moonlit, FinalRound,
-        Manual, Preview, Run
+        Manual, Preview, Run, Muster512, Muster2048
     }
 
     internal readonly struct ArenaLayout
@@ -48,6 +48,7 @@ namespace CLAX.Rendering
         {
             ArenaButton.Quiet, ArenaButton.Field, ArenaButton.Burst,
             ArenaButton.Classic, ArenaButton.Stadium, ArenaButton.ClassicMotion, ArenaButton.Duel,
+            ArenaButton.Muster512, ArenaButton.Muster2048,
             ArenaButton.Reference, ArenaButton.Overview, ArenaButton.Arena,
             ArenaButton.ClassicLight, ArenaButton.Foundry, ArenaButton.Moonlit, ArenaButton.FinalRound,
             ArenaButton.Manual, ArenaButton.Preview, ArenaButton.Run
@@ -59,18 +60,21 @@ namespace CLAX.Rendering
         internal static bool Action(ArenaButton b) =>
             b == ArenaButton.Manual || StartsPlayback(b);
         
-        internal static bool Enabled(ArenaButton b, bool ready) =>
-            b != ArenaButton.None && (ready || !StartsPlayback(b));
+        internal static bool Enabled(ArenaButton b, bool ready, bool muster) =>
+            b != ArenaButton.None && (!muster || b != ArenaButton.Stadium) &&
+            (ready || !StartsPlayback(b));
 
         internal Rect Bounds(ArenaButton button) => button switch
         {
             ArenaButton.Quiet => Box(86, 116, 608, 114),
             ArenaButton.Field => Box(720, 116, 608, 114),
             ArenaButton.Burst => Box(1354, 116, 608, 114),
-            ArenaButton.Classic => Box(86, 268, 452, 92),
-            ArenaButton.Stadium => Box(559, 268, 452, 92),
-            ArenaButton.ClassicMotion => Box(1037, 268, 452, 92),
-            ArenaButton.Duel => Box(1510, 268, 452, 92),
+            ArenaButton.Classic => Box(86, 268, 296, 92),
+            ArenaButton.Stadium => Box(402, 268, 296, 92),
+            ArenaButton.ClassicMotion => Box(718, 268, 296, 92),
+            ArenaButton.Duel => Box(1034, 268, 296, 92),
+            ArenaButton.Muster512 => Box(1350, 268, 296, 92),
+            ArenaButton.Muster2048 => Box(1666, 268, 296, 92),
             ArenaButton.Reference => Box(86, 398, 608, 92),
             ArenaButton.Overview => Box(720, 398, 608, 92),
             ArenaButton.Arena => Box(1354, 398, 608, 92),
@@ -84,13 +88,13 @@ namespace CLAX.Rendering
             _ => throw new ArgumentOutOfRangeException(nameof(button))
         };
 
-        internal ArenaButton Hit(Vector2 position, bool ready)
+        internal ArenaButton Hit(Vector2 position, bool ready, bool muster)
         {
             if (!Valid)
                 return ArenaButton.None;
             position.y = _height - position.y;
             foreach (var b in Buttons)
-                if (Enabled(b, ready) && Bounds(b).Contains(position))
+                if (Enabled(b, ready, muster) && Bounds(b).Contains(position))
                     return b;
             return ArenaButton.None;
         }
@@ -114,7 +118,9 @@ namespace CLAX.Rendering
         private Status _status;
         internal StadiumView Stadium { get; private set; }
         private ArenaScenario.Selection _pending;
-        private bool _entryOverview, _shortcut, _drain;
+        private bool _shortcut, _drain;
+        private ArenaEnvironment _smallVenue;
+        private bool Dense => ArenaScenario.IsMuster(_pending.Movement);
         private int _lockedFrame;
         private InputDevice _device;
         private int _finger;
@@ -177,12 +183,6 @@ namespace CLAX.Rendering
         }
 #endif
 
-        private void RestoreManualShot()
-        {
-            if (_owner && _camera && _owner.CurrentShot == ArenaShot.Arena)
-                _owner.SelectOverview(_entryOverview);
-        }
-
         internal void Suspend(string reason, bool detach)
         {
             Drain();
@@ -193,8 +193,6 @@ namespace CLAX.Rendering
             finally
             {
                 Stadium?.Hide();
-                if (detach || !_status.Owns)
-                    RestoreManualShot();
                 Show(false);
             }
         }
@@ -298,7 +296,7 @@ namespace CLAX.Rendering
             _layout = _panel.Layout;
             _device = device;
             _finger = finger;
-            _down = _layout.Hit(point, _status.Ready);
+            _down = _layout.Hit(point, _status.Ready, Dense);
             if (_down == ArenaButton.None)
                 Drain();
         }
@@ -306,7 +304,7 @@ namespace CLAX.Rendering
         private void Moved(InputAction.CallbackContext context)
         {
             if (_device != null && context.control.device == _device &&
-                _layout.Hit(context.ReadValue<Vector2>(), _status.Ready) != _down)
+                _layout.Hit(context.ReadValue<Vector2>(), _status.Ready, Dense) != _down)
                 Drain();
         }
 
@@ -379,7 +377,7 @@ namespace CLAX.Rendering
                 }
             }
 
-            if (_layout.Hit(point, _status.Ready) != _down)
+            if (_layout.Hit(point, _status.Ready, Dense) != _down)
             {
                 Drain();
                 return ArenaButton.None;
@@ -395,8 +393,18 @@ namespace CLAX.Rendering
             return command;
         }
 
+        private void Choose(Formation next)
+        {
+            if (!Dense)
+                _smallVenue = _pending.Environment;
+            _pending.Movement = next;
+            _pending.Environment = Dense ? ArenaEnvironment.Classic : _smallVenue;
+        }
+
         private void Apply(ArenaButton button)
         {
+            if (!ArenaLayout.Enabled(button, _status.Ready, Dense))
+                return;
             switch (button)
             {
                 case ArenaButton.Quiet: _pending.Work = Workload.Quiet; break;
@@ -404,8 +412,10 @@ namespace CLAX.Rendering
                 case ArenaButton.Burst: _pending.Work = Workload.Burst; break;
                 case ArenaButton.Classic: _pending.Environment = ArenaEnvironment.Classic; break;
                 case ArenaButton.Stadium: _pending.Environment = ArenaEnvironment.Stadium; break;
-                case ArenaButton.ClassicMotion: _pending.Movement = Formation.Classic; break;
-                case ArenaButton.Duel: _pending.Movement = Formation.Duel; break;
+                case ArenaButton.ClassicMotion: Choose(Formation.Classic); break;
+                case ArenaButton.Duel: Choose(Formation.Duel); break;
+                case ArenaButton.Muster512: Choose(Formation.Muster512); break;
+                case ArenaButton.Muster2048: Choose(Formation.Muster2048); break;
                 case ArenaButton.Reference: _pending.Shot = ArenaShot.Reference; break;
                 case ArenaButton.Overview: _pending.Shot = ArenaShot.Overview; break;
                 case ArenaButton.Arena: _pending.Shot = ArenaShot.Arena; break;
@@ -445,7 +455,7 @@ namespace CLAX.Rendering
                     _status = Send(Request.Manual);
                 else if (_status.Ready)
                 {
-                    _entryOverview = _owner.IsOverview;
+                    _smallVenue = ArenaEnvironment.Classic;
                     _pending = new ArenaScenario.Selection
                     {
                         Work = Workload.Burst,
@@ -467,9 +477,7 @@ namespace CLAX.Rendering
             if (!_status.Running)
             {
                 Stadium.Hide();
-                if (!_status.Owns)
-                    RestoreManualShot();
-                else if (previous.Running)
+                if (_status.Owns && previous.Running)
                     _status = Send(Request.Poll);
             }
             if (previous.Running != _status.Running || previous.Owns != _status.Owns)
@@ -501,14 +509,15 @@ namespace CLAX.Rendering
         internal void Display(Status status, ArenaScenario.Selection pending, int baked)
         {
             var info = status.Current;
-            if (_agents == null || !_status.Current.Matches(info))
+            if (_agents == null || !_status.Current.Matches(info) || pending.Movement != _pending.Movement)
             {
                 var a = info.Agents;
                 _size = $"{info.Width} x {info.Height}";
-                _agents = $"{a.Count} requested   |   Culling {(a.Culling ? "on" : "off")}";
+                int wanted = ArenaScenario.Population(pending.Movement, a.Count);
+                _agents = $"Pending {wanted}   |   Last submitted {a.Count}";
                 string pose = !a.Rigid ? "Rigid off" :
                     a.Tick < 0 ? "Live rigid" : $"Rigid tick {a.Tick}";
-                _animation = $"{pose}   |   {info.Capacity} spark slots";
+                _animation = $"{pose}  |  Cull {(a.Culling ? "on" : "off")}  |  {info.Capacity} slots";
             }
             if (_spectators == null || _baked != baked)
             {
@@ -541,7 +550,7 @@ namespace CLAX.Rendering
             Rect box = Layout.Bounds(button);
             bool action = ArenaLayout.Action(button);
             bool run = button == ArenaButton.Run;
-            bool disabled = !ArenaLayout.Enabled(button, _status.Ready);
+            bool disabled = !ArenaLayout.Enabled(button, _status.Ready, ArenaScenario.IsMuster(_pending.Movement));
             float s = Layout.Scale;
             Fill(box, selected ? Mint : Edge, 13);
             float inset = 2 * s;
@@ -549,8 +558,9 @@ namespace CLAX.Rendering
             Fill(inner, disabled ? Card : selected ? Selected : run ? Mint : action ? Action : Card, 11);
             Color main = disabled ? Muted : run ? Ink : selected ? Mint : White;
             Color sub = run && !disabled ? Ink : Muted;
-            float pad = action ? 0f : 32f * s;
-            float width = box.width - pad - (action ? 0f : 88f * s);
+            bool narrow = box.width < 320f * s;
+            float pad = action ? 0f : (narrow ? 18f : 32f) * s;
+            float width = box.width - pad - (action ? 0f : (narrow ? 62f : 88f) * s);
             TextAnchor anchor = action ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
             var titleBox = new Rect(box.x + pad, box.y, width, box.height);
             if (hint != null)
@@ -561,10 +571,10 @@ namespace CLAX.Rendering
                 Label(new Rect(box.x + pad, yHint, width, (action ? 52f : 44f) * s),
                     hint, action ? 25 : 23, sub, false, anchor);
             }
-            Label(titleBox, title, action ? 32 : hint == null ? 29 : 34, main, true, anchor);
+            Label(titleBox, title, narrow ? 26 : action ? 32 : hint == null ? 29 : 34, main, true, anchor);
             if (!action)
             {
-                float x = box.xMax - 55f * s;
+                float x = box.xMax - (narrow ? 34f : 55f) * s;
                 float y = titleBox.center.y;
                 Fill(new Rect(x - 13*s, y - 13*s, 26*s, 26*s), selected ? Mint : Muted, 13);
                 Fill(new Rect(x - 10*s, y - 10*s, 20*s, 20*s), selected ? Selected : Card, 10);
@@ -596,17 +606,20 @@ namespace CLAX.Rendering
             Button(ArenaButton.Field, "Field", "Light pulses only", _pending.Work == Workload.Field);
             Button(ArenaButton.Burst, "Burst", "Light pulses and sparks", _pending.Work == Workload.Burst);
         
-            Label(Layout.Box(86, 232, 925, 35), "ENVIRONMENT", 22, Muted, true);
-            Label(Layout.Box(1037, 232, 925, 35), "MOVEMENT", 22, Muted, true);
-            Button(ArenaButton.Classic, "Classic", null, _pending.Environment == ArenaEnvironment.Classic);
+            bool dense = ArenaScenario.IsMuster(_pending.Movement);
+            Label(Layout.Box(86, 232, 612, 35), "VENUE", 22, Muted, true);
+            Label(Layout.Box(718, 232, 1244, 35), "MOVEMENT", 22, Muted, true);
+            Button(ArenaButton.Classic, dense ? "Open deck" : "Classic", null,
+                _pending.Environment == ArenaEnvironment.Classic);
             Button(ArenaButton.Stadium, "Stadium", null, _pending.Environment == ArenaEnvironment.Stadium);
             Button(ArenaButton.ClassicMotion, "Classic", null, _pending.Movement == Formation.Classic);
             Button(ArenaButton.Duel, "Duel", null, _pending.Movement == Formation.Duel);
-        
+            Button(ArenaButton.Muster512, "Muster 512", null, _pending.Movement == Formation.Muster512);
+            Button(ArenaButton.Muster2048, "Muster 2K", null, _pending.Movement == Formation.Muster2048);
             Label(Layout.Box(86, 362, 600, 35), "CAMERA", 22, Muted, true);
             Button(ArenaButton.Reference, "Reference", null, _pending.Shot == ArenaShot.Reference);
-            Button(ArenaButton.Overview, "Overview", null, _pending.Shot == ArenaShot.Overview);
-            Button(ArenaButton.Arena, "Arena", null, _pending.Shot == ArenaShot.Arena);
+            Button(ArenaButton.Overview, dense ? "Wide" : "Overview", null, _pending.Shot == ArenaShot.Overview);
+            Button(ArenaButton.Arena, dense ? "Line" : "Arena", null, _pending.Shot == ArenaShot.Arena);
         
             Label(Layout.Box(86, 492, 600, 35), "LIGHTING", 22, Muted, true);
             Button(ArenaButton.ClassicLight, "Classic", null, _pending.Look == LightingLook.Classic);
@@ -614,9 +627,10 @@ namespace CLAX.Rendering
             Button(ArenaButton.Moonlit, "Moonlit", null, _pending.Look == LightingLook.Moonlit);
             Button(ArenaButton.FinalRound, "Final Round", null, _pending.Look == LightingLook.FinalRound);
         
-            Label(Layout.Box(86, 625, 452, 50), _agents, 23, White);
-            Label(Layout.Box(559, 625, 452, 50), _spectators, 23, White);
-            Label(Layout.Box(1037, 625, 452, 50), _animation, 23, White);
+            Label(Layout.Box(86, 625, 492, 50), _agents, 22, White);
+            Label(Layout.Box(590, 625, 375, 50), dense ? "0 spectators" :
+                _pending.Environment == ArenaEnvironment.Stadium ? _spectators : "No audience", 22, White);
+            Label(Layout.Box(975, 625, 515, 50), _animation, 22, White);
             Label(Layout.Box(1510, 625, 452, 50), "F8 or upper-left to cancel", 23,
                 Muted, false, TextAnchor.MiddleRight);
             Fill(Layout.Box(86, 675, 1876, 2), Edge);

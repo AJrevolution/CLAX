@@ -443,7 +443,8 @@ namespace CLAX.Rendering
             {
                 try
                 {
-                    _presentation.Release();
+                    _presentation.Release(_presets != null &&
+                        ReferenceEquals(_presets.ConsumeToggle, _gate));
                 }
                 finally
                 {

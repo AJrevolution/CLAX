@@ -51,6 +51,38 @@ namespace CLAX.Rendering
             return data;
         }
 
+        internal bool CoversWide(Camera camera, bool moving)
+        {
+            if (!_ranks || !_mesh || _count <= 0 || !camera)
+                return false;
+
+            Plane[] planes = GeometryUtility.CalculateFrustumPlanes(camera.projectionMatrix * camera.worldToCameraMatrix);
+            Bounds bounds = _mesh.bounds;
+            float radius = 1.2f * (bounds.extents.magnitude +
+                (moving ? bounds.center.magnitude : 0f)) + 0.0001f;
+            foreach (InstanceData root in CreateRanks(_count))
+            {
+                Vector3 p = root.positionScale;
+                if (!moving)
+                {
+                    Vector4 v = root.rotation;
+                    p += new Quaternion(v.x, v.y, v.z, v.w) * (1.2f * bounds.center);
+                }
+                Vector3 advanced = p;
+                if (moving)
+                    advanced.x -= Mathf.Sign(p.x) * 0.48f;
+
+                foreach (Plane plane in planes)
+                {
+                    float length = plane.normal.magnitude;
+                    if (!(length > 0f && plane.GetDistanceToPoint(p) / length > radius &&
+                        plane.GetDistanceToPoint(advanced) / length > radius))
+                        return false;
+                }
+            }
+            return true;
+        }
+
 #if UNITY_EDITOR
         [UnityEditor.MenuItem("CLAX/Diagnostics/Validate Ranks")]
         private static void ValidateRanks()
