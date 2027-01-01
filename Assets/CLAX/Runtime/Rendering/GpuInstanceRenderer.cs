@@ -116,6 +116,7 @@ namespace CLAX.Rendering
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal string BenchmarkFailure { get; private set; }
         internal string BenchmarkPass => SubmittedPass;
+        internal long NextComparisonBase() => _animation.NextComparisonBase();
         internal bool BenchmarkIndirect => _useIndirect;
         internal int BenchmarkFixedCount => (int)_uploadedArgs.instanceCount;
         internal BenchmarkSettings BenchmarkSettings => new BenchmarkSettings
@@ -225,7 +226,14 @@ namespace CLAX.Rendering
             submission.roots = roots;
 #endif
             if (_animation != null)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (candidate.HasValue && candidate.Value.Run.Route != ComparisonRoute.None)
+                    submission.animation = _animation.RecordAt(commands, candidate.Value.Pose);
+                else
+#endif
                 submission.animation = _animation.Record(commands);
+            }
             if (_enableCulling)
                 RecordCulling(commands, roots);
 

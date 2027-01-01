@@ -24,7 +24,7 @@ namespace CLAX.Rendering
         ParticleLit = 13
     }
 
-    internal sealed class StoredGBuffer : IDisposable
+    internal sealed partial class StoredGBuffer : IDisposable
     {
         private const string Prefix = "[CLAX][Stored]";
         private const string KernelName = "LightDeferred";
@@ -116,7 +116,7 @@ namespace CLAX.Rendering
                 _particles = new ArenaParticles(arenaParticlesShader, debug);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (_particles != null)
-                Scenario = new ArenaScenario(_events);
+                Scenario = new ArenaScenario(_events, this);
 #endif
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayMode;
@@ -278,7 +278,9 @@ namespace CLAX.Rendering
                     next.Dispose();
                     throw;
                 }
-
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                ReleaseComparison();
+#endif
                 Targets old = _targets;
                 _targets = next;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -536,6 +538,7 @@ namespace CLAX.Rendering
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (disposing || !_failed)
                 Scenario?.Interrupt(disposing ? "pipeline disposed" : "Play transition", true);
+            ReleaseComparison();
 #endif
             _events?.Reset();
             _eventCamera = null;
@@ -689,7 +692,7 @@ namespace CLAX.Rendering
             }
 
 
-            private static RenderTexture Allocate(string label, int width, int height,
+            internal static RenderTexture Allocate(string label, int width, int height,
                 GraphicsFormat color, GraphicsFormat depth)
             {
                 var descriptor = new RenderTextureDescriptor(width, height, color, depth, 1)
@@ -731,7 +734,7 @@ namespace CLAX.Rendering
                 (matched ? Presentation != null && MatchesLighting(L, width, height) :
                     Presentation == null && L == null);
 
-            private static bool Matches(RenderTexture rt, int w, int h,
+            internal static bool Matches(RenderTexture rt, int w, int h,
                 GraphicsFormat color, GraphicsFormat depth) =>
                 rt && rt.IsCreated() && rt.width == w && rt.height == h &&
                 rt.graphicsFormat == color && rt.depthStencilFormat == depth &&
@@ -740,7 +743,7 @@ namespace CLAX.Rendering
                 !rt.useDynamicScale && rt.memorylessMode == RenderTextureMemoryless.None &&
                 rt.descriptor.shadowSamplingMode == ShadowSamplingMode.None;
 
-            private static void DestroyTarget(RenderTexture rt)
+            internal static void DestroyTarget(RenderTexture rt)
             {
                 if (!rt)
                     return;

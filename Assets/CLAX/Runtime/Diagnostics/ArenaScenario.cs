@@ -25,7 +25,7 @@ namespace CLAX.Rendering
             _ => 0
         };
 
-        internal enum Operation { Preview, Run }
+        internal enum Operation { Preview, Run, Inspect }
         internal enum Request { Poll, Open, Preview, Run, Cancel, Manual, Interrupt, Detach }
         internal enum Phase { Hold, Arm, Preview, Warm, Window, Close }
         private enum State { Manual, Panel, Arming, Playing }
@@ -39,6 +39,13 @@ namespace CLAX.Rendering
 
         private static readonly ProfilerMarker[] MusterStarts = new ProfilerMarker[72];
         private static readonly ProfilerMarker[] Starts = BuildStarts();
+        private static readonly ProfilerMarker[] ComparisonStarts =
+        {
+            new ProfilerMarker("CLAX Demo Begin 6B SF Field WIDE Muster2048 Moonlit"),
+            new ProfilerMarker("CLAX Demo Begin 6B SC Field WIDE Muster2048 Moonlit"),
+            new ProfilerMarker("CLAX Demo Begin 6B NF Field WIDE Muster2048 Moonlit"),
+            new ProfilerMarker("CLAX Demo Begin 6B NC Field WIDE Muster2048 Moonlit")
+        };
 
         private static ProfilerMarker[] BuildStarts()
         {
@@ -97,6 +104,7 @@ namespace CLAX.Rendering
             internal ArenaShot Shot;
             internal Formation Movement;
             internal LightingLook Look;
+            internal ComparisonRoute Route;
         }
 
         internal readonly struct Plan
@@ -115,6 +123,7 @@ namespace CLAX.Rendering
             internal readonly ArenaShot Shot;
             internal readonly int Baked;
             internal readonly Operation Action;
+            internal readonly ComparisonRoute Route;
 
             internal string Crowd => Environment != ArenaEnvironment.Stadium ? "Off" :
                 Wave ? "Wave" : "Static";
@@ -128,6 +137,7 @@ namespace CLAX.Rendering
                 Movement = selection.Movement;
                 Look = selection.Look;
                 Action = action;
+                Route = selection.Route;
                 Baked = baked;
                 bool dense = IsMuster(selection.Movement);
                 Count = Population(selection.Movement, sourceCount);
@@ -146,6 +156,7 @@ namespace CLAX.Rendering
             internal readonly long Tick;
             internal readonly int Cycle;
             internal readonly int Local;
+            internal readonly long Pose;
             internal readonly Ages Authored;
             internal readonly Ages Field;
             internal readonly Ages Particles;
@@ -156,8 +167,10 @@ namespace CLAX.Rendering
             internal bool Moves => Playback && Run.Duel;
             internal bool Musters => Playback && Run.IsDense;
 
-            internal Sample(Plan run, int frame, Phase phase, long tick, int cycle, int local, Ages authored)
+            internal Sample(Plan run, int frame, Phase phase, long tick, int cycle, int local,
+                Ages authored, long pose = -1)
             {
+                Pose = pose;
                 Run = run;
                 Frame = frame;
                 PhaseId = phase;
@@ -195,10 +208,30 @@ namespace CLAX.Rendering
             internal readonly GpuInstanceRenderer Owner;
             internal readonly long Generation, Ticket;
             internal readonly int PassIndex;
+            internal readonly StoredGBuffer.ComparisonPass Comparison;
+
+            internal Setup(StoredGBuffer.ComparisonPass pass, GpuInstanceRenderer owner, long ticket)
+            {
+                Comparison = pass;
+                Owner = owner;
+                Agents = owner.BenchmarkSettings;
+                Generation = owner.ResourceGeneration;
+                PassIndex = owner.GeometryIndex;
+                Ticket = ticket;
+                Width = pass.Width;
+                Height = pass.Height;
+                Capacity = 0;
+                Field = pass.FieldFormat;
+                Depth = pass.DepthFormat;
+                _targetVersion = pass.TargetVersion;
+                _fieldVersion = pass.FieldVersion;
+                _bufferVersion = 0;
+            }
 
             internal Setup(GpuInstanceRenderer owner, long ticket, RenderTexture depth, GraphicsFormat field,
                 int capacity, int targetVersion, int fieldVersion, int bufferVersion)
             {
+                Comparison = null;
                 Owner = owner;
                 Agents = owner?.BenchmarkSettings ?? default;
                 Generation = owner?.ResourceGeneration ?? 0;
@@ -216,6 +249,7 @@ namespace CLAX.Rendering
 
             internal Setup(Setup targets, GpuInstanceRenderer owner, long ticket)
             {
+                Comparison = null;
                 Owner = owner;
                 Agents = owner.BenchmarkSettings;
                 Generation = owner.ResourceGeneration;
@@ -232,6 +266,7 @@ namespace CLAX.Rendering
             }
 
             internal bool Matches(Setup other) =>
+                ReferenceEquals(Comparison, other.Comparison) &&
                 ReferenceEquals(Owner, other.Owner) && Generation == other.Generation &&
                 PassIndex == other.PassIndex && Ticket == other.Ticket &&
                 Agents.Matches(other.Agents) && Width == other.Width && Height == other.Height &&
@@ -248,8 +283,15 @@ namespace CLAX.Rendering
             internal bool Ready => Blocked == null && Current.Width > 0;
             internal bool Owns => Panel || Running;
 
-            internal Status(bool panel, bool running, Setup current, string blocked, string last)
+            internal readonly StoredGBuffer Renderer;
+            internal readonly string Completed, ComparisonIssue;
+
+            internal Status(bool panel, bool running, Setup current, string blocked, string last,
+                StoredGBuffer renderer, string completed, string issue)
             {
+                Renderer = renderer;
+                Completed = completed;
+                ComparisonIssue = issue;
                 Panel = panel;
                 Running = running;
                 Current = current;
@@ -284,7 +326,19 @@ namespace CLAX.Rendering
         private bool _started;
         private Sample? _candidate;
 
-        internal ArenaScenario(ArenaFieldEvents manual) => _manual = manual;
+        private readonly StoredGBuffer _stored;
+        private GpuInstanceRenderer _comparisonAgents;
+        private string _completed, _comparisonIssue;
+        private long _poseBase, _firstMeasured, _lastMeasured, _lastMeasuredAnimation;
+        private bool _timedLive;
+
+        internal ArenaScenario(ArenaFieldEvents manual, StoredGBuffer stored)
+        {
+            _manual = manual;
+            _stored = stored;
+        }
+
+        internal StoredGBuffer.ComparisonPass ActiveComparison => Running ? _expected.Comparison : null;
         internal bool Owns => _state != State.Manual;
         private bool Running => _state == State.Arming || _state == State.Playing;
         internal bool DuelActive => Running && _plan.Duel;
@@ -296,11 +350,15 @@ namespace CLAX.Rendering
         {
             _smallRanks?.Dispose();
             _largeRanks?.Dispose();
+            _comparisonAgents?.Dispose();
+            _comparisonAgents = null;
             _smallRanks = _largeRanks = null;
         }
 
         private GpuInstanceRenderer SelectOwner()
         {
+            if (_plan.Route != ComparisonRoute.None)
+                return _comparisonAgents ??= _source.CreateMuster(2048);
             if (!_plan.IsDense)
                 return _source;
             if (_plan.Count == 512)
@@ -338,7 +396,10 @@ namespace CLAX.Rendering
             if (required.Generation != owner.ResourceGeneration || required.Agents.Count != _plan.Count ||
                 !required.Agents.Matches(owner.BenchmarkSettings) || required.Agents.Ranks != _plan.IsDense)
                 return "Renderer generation or settings changed";
-            return blocked ?? CameraFault(camera) ?? owner.ScenarioFault(_plan.IsDense, required.PassIndex);
+            if ((_plan.Route != ComparisonRoute.None) != (required.Comparison != null))
+                return "Comparison route changed";
+            return blocked ?? CameraFault(camera) ?? owner.ScenarioFault(_plan.IsDense, required.PassIndex)
+                ?? required.Comparison?.Fault(camera, _plan);
         }
 
         internal bool Staged(long ticket) => ticket == Ticket && Candidate.HasValue &&
@@ -352,6 +413,8 @@ namespace CLAX.Rendering
 
         private string CameraFault(Camera camera)
         {
+            if ((_timedLive || _plan.Route != ComparisonRoute.None) && Time.timeScale != 1f)
+                return "Time scale must remain 1";
             if (!camera || camera != _target || !camera.isActiveAndEnabled)
                 return "Camera unavailable";
             if (!_presets || !_presets.isActiveAndEnabled || _presets.CurrentShot != _plan.Shot ||
@@ -424,11 +487,26 @@ namespace CLAX.Rendering
             string unavailable = CanStart(camera, frame, blocked);
             if (_state == State.Panel && unavailable == null)
                 unavailable = SelectionBlock(presets, selection, duelBlock);
-            return new Status(_state == State.Panel, Running, _latest, unavailable, _last);
+            return new Status(_state == State.Panel, Running, _latest, unavailable, _last,
+                _stored, _completed, _comparisonIssue);
         }
 
         private string SelectionBlock(DiagnosticCameraPresets presets, Selection selection, string duelBlock)
         {
+            if (selection.Route != ComparisonRoute.None)
+            {
+                if (!ArenaComparison.Fixed(selection))
+                    return "Comparison workload changed";
+                if (!ArenaComparison.Enabled)
+                    return "Comparison playback disabled";
+                if (ArenaComparison.Compact(selection.Route) && !ArenaComparison.CompactEnabled)
+                    return "Compact playback disabled";
+                if (Time.timeScale != 1f || _latest.Agents.Tick != -1)
+                    return "Use time scale 1 and live animation";
+                string issue = _stored.ComparisonBlock(selection.Route);
+                if (issue != null)
+                    return issue;
+            }
             if (!presets || !presets.isActiveAndEnabled || presets.ConsumeToggle != null)
                 return "Camera owner unavailable";
             if ((uint)selection.Work > (uint)Workload.Burst || (uint)selection.Shot > (uint)ArenaShot.Arena ||
@@ -444,7 +522,8 @@ namespace CLAX.Rendering
                     return "Original Arena Deck unavailable";
                 int count = Population(selection.Movement, 32);
                 string reason = _source.MusterBlock(count) ??
-                    (count == 512 ? _smallRanks : _largeRanks)?.BenchmarkFailure;
+                    (selection.Route != ComparisonRoute.None ? _comparisonAgents :
+                        count == 512 ? _smallRanks : _largeRanks)?.BenchmarkFailure;
                 if (reason != null)
                     return reason;
             }
@@ -501,7 +580,9 @@ namespace CLAX.Rendering
             _presets = presets;
             _venue = presets.Stadium;
             int baked = selection.Environment == ArenaEnvironment.Stadium ? _venue.Baked : 0;
-            _plan = new Plan(++s_sequence, selection, timed ? Operation.Run : Operation.Preview,
+            Operation action = timed ? Operation.Run :
+                selection.Route == ComparisonRoute.None ? Operation.Preview : Operation.Inspect;
+            _plan = new Plan(++s_sequence, selection, action,
                 baked, _latest.Agents.Count);
             _id = $"{_plan.Venue}-{_plan.Work}-{_plan.View}-{_plan.Movement}-R{_plan.Number:D3}";
             _expected = _frozen = _prepared = default;
@@ -513,6 +594,10 @@ namespace CLAX.Rendering
             _started = false;
             _cycle = _beginFrame = _confirmed = -1;
             _lastTick = _firstAnimation = -1;
+            _firstMeasured = _lastMeasured = _lastMeasuredAnimation = _poseBase = -1;
+            _timedLive = timed && _latest.Agents.Rigid && _latest.Agents.Tick == -1;
+            if (_plan.Route != ComparisonRoute.None)
+                _comparisonIssue = null;
             _state = State.Arming;
             string failure;
             try
@@ -532,6 +617,8 @@ namespace CLAX.Rendering
 
         private string PrepareRun(Camera camera)
         {
+            if ((_timedLive || _plan.Route != ComparisonRoute.None) && Time.timeScale != 1f)
+                return "Use time scale 1";
             if (!_plan.IsDense && _plan.Count != _latest.Agents.Count)
                 return "Unexpected source count";
             if (_plan.IsDense && _plan.Action == Operation.Run && _latest.Agents.Tick != -1)
@@ -570,10 +657,16 @@ namespace CLAX.Rendering
                 return reason;
             if (_plan.View == "WIDE" && !owner.CoversWide(camera, true))
             {
-                if (_plan.Action == Operation.Run)
+                if (_plan.Action == Operation.Run || _plan.Route != ComparisonRoute.None)
                     return "Wide clips Muster. Use a wider aspect";
                 _restricted = true;
                 Debug.LogWarning($"[CLAX][Demo] ID={_id} Restricted Wide preview");
+            }
+            if (_plan.Route != ComparisonRoute.None)
+            {
+                _poseBase = owner.NextComparisonBase();
+                var pass = _stored.OpenComparison(camera, _plan, owner, _latest);
+                _expected = new Setup(pass, owner, _plan.Number);
             }
             return null;
         }
@@ -606,7 +699,15 @@ namespace CLAX.Rendering
             if (_state == State.Panel || _state == State.Arming)
             {
                 Phase phase = _state == State.Panel ? Phase.Hold : Phase.Arm;
-                _candidate = new Sample(_plan, frame, phase, -1, -1, -1, Idle);
+                _candidate = new Sample(_plan, frame, phase, -1, -1, -1, Idle,
+                    phase == Phase.Arm ? _poseBase : -1);
+                return;
+            }
+
+            if (_plan.Action == Operation.Inspect)
+            {
+                _candidate = new Sample(_plan, frame, Phase.Preview, 311, 1, 131,
+                    ArenaFieldEvents.ReplayAt(131), checked(_poseBase + 82L));
                 return;
             }
 
@@ -633,6 +734,13 @@ namespace CLAX.Rendering
                 return;
             }
 
+            if (_plan.Route != ComparisonRoute.None)
+            {
+                long pose = next.PhaseId == Phase.Close ? _lastAnimation :
+                    checked(_poseBase + 8L * next.Tick / 30L);
+                next = new Sample(_plan, frame, next.PhaseId, next.Tick, next.Cycle, next.Local,
+                    next.Authored, pose);
+            }
             _candidate = next;
         }
 
@@ -654,7 +762,8 @@ namespace CLAX.Rendering
                 if (failure == null && (!Staged(actual.Ticket) || !_prepared.Matches(actual) ||
                     !required.Matches(actual) || (_candidate.Value.PhaseId == Phase.Arm) != arm ||
                     pass != (arm ? actual.Owner.GeometryPass : _armedPass) || animationTick < 0 ||
-                    animationTick < _lastAnimation))
+                    animationTick < _lastAnimation ||
+                    (required.Comparison != null && animationTick != _candidate.Value.Pose)))
                     failure = "Unverified scenario submission";
                 if (failure == null && arm && Time.realtimeSinceStartupAsDouble - _armedAt >= 2.0)
                     failure = "Late arming submission";
@@ -692,6 +801,11 @@ namespace CLAX.Rendering
 
             if (sample.PhaseId == Phase.Close)
             {
+                if (_timedLive && (_firstAnimation < 0 || _lastMeasuredAnimation <= _firstAnimation))
+                {
+                    Fail("Live pose clock stalled in measured window");
+                    return;
+                }
                 if (_beginFrame >= 0)
                     Mark(End);
                 Stop("Complete", null, true);
@@ -706,6 +820,13 @@ namespace CLAX.Rendering
             }
             _cycle = sample.Cycle;
             _lastTick = sample.Tick;
+            if (sample.PhaseId == Phase.Window)
+            {
+                if (_firstMeasured < 0)
+                    _firstMeasured = sample.Tick;
+                _lastMeasured = sample.Tick;
+                _lastMeasuredAnimation = animationTick;
+            }
             if (sample.PhaseId == Phase.Window && _beginFrame < 0)
             {
                 _beginFrame = frame;
@@ -740,6 +861,8 @@ namespace CLAX.Rendering
 
         private ProfilerMarker BeginMarker()
         {
+            if (_plan.Route != ComparisonRoute.None)
+                return ComparisonStarts[(int)_plan.Route - 1];
             int venue = _plan.Environment == ArenaEnvironment.Stadium ? 9 : 0;
             int shot = _plan.Shot == ArenaShot.Arena ? 2 : _plan.Shot == ArenaShot.Overview ? 1 : 0;
             if (_plan.IsDense)
@@ -767,6 +890,12 @@ namespace CLAX.Rendering
                 $"MovementRevision={_plan.Score} LayoutRevision={_plan.LayoutRevision} " +
                 $"Lighting={_plan.Look} LightingRevision={ArenaLightingScore.Revision} " +
                 $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={_plan.Count} ";
+            if (_plan.Route != ComparisonRoute.None)
+            {
+                request += $"Selected={_plan.Route} PoseBase={Number(_poseBase)} " +
+                    (_plan.Action == Operation.Inspect ? "Held=311/1/131/82 " : "Live=8Hz ");
+                request += _armedPass == null ? "Executed=Unavailable " : _frozen.Comparison.Describe() + " ";
+            }
             if (_armedPass == null)
                 return request + "Submitted=Unavailable";
 
@@ -797,13 +926,27 @@ namespace CLAX.Rendering
                 detail += " (restricted Wide)";
             _last = $"{_plan.Venue} | {_plan.Work} | {_plan.View} | {_plan.Movement} | " +
                 $"{ArenaLightingScore.Label(_plan.Look)} | {detail}";
+            if (_plan.Route != ComparisonRoute.None)
+            {
+                if (complete)
+                    _completed = $"{_plan.Route} | {_id} | {detail}";
+                else if (result == "Invalid" || reason != "operator")
+                    _comparisonIssue = $"{_plan.Route} | {detail}";
+            }
+            string measured = $"FirstMeasured={Number(_firstMeasured)} LastMeasured={Number(_lastMeasured)} " +
+                $"LastMeasuredAnimation={Number(_lastMeasuredAnimation)} ";
+            if (_plan.Route != ComparisonRoute.None)
+                measured += $"FirstRelative={Relative(_firstAnimation)} LastRelative={Relative(_lastMeasuredAnimation)} ";
             Debug.Log($"[CLAX][Demo] {Configuration()} Result={result} Reason={reason ?? "None"} " +
-                $"LastAnimationTick={Number(_lastAnimation)} " +
+                measured + $"LastAnimationTick={Number(_lastAnimation)} " +
                 $"BeginFrame={Number(_beginFrame)} EndFrame={Number(complete && !preview ? Time.frameCount : -1)} " +
                 $"WindowSeconds={window} ElapsedSeconds={seconds} LastTick={Number(_lastTick)} " +
                 $"FirstAnimationTick={Number(_firstAnimation)} LastCycle={Number(_cycle)}");
             Hold(true);
         }
+
+        private string Relative(long pose) =>
+            pose < 0 || _poseBase < 0 ? "NA" : Number(pose - _poseBase);
     }
 }
 #endif

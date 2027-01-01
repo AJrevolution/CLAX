@@ -71,6 +71,7 @@ namespace CLAX.Rendering
                 return null;
 
             var deck = new ArenaDeckLease(scene, filter, renderer);
+            // Discovery can run before the scene finishes loading.
             return deck.Matches(false, true) ? deck : null;
         }
 
@@ -107,7 +108,7 @@ namespace CLAX.Rendering
                 return false;
 
             _root.GetComponents(_renderers);
-            _renderer.GetSharedMaterials(_materials);         
+            _renderer.GetSharedMaterials(_materials);
             return _renderers.Count == 1 && _renderers[0] == _renderer &&
                 _materials.Count == 1 && _materials[0] == _material;
         }

@@ -353,6 +353,68 @@ Shader "CLAX/GBufferDebug"
             }
             ENDHLSL
         }
+        
+        Pass
+        {
+            Name "CompareStored"
+            Tags { "LightMode" = "ClaxCompareStored" }
+            Cull Off
+            ZTest Always
+            ZWrite Off
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma multi_compile _ CLAX_G1_OCT8
+            #pragma vertex CompareVert
+            #pragma fragment CompareFrag
+            #include "HLSLSupport.cginc"
+            #include "ClaxComparison.hlsl"
+
+            Texture2D<float4> _ClaxG0;
+            Texture2D<float4> _ClaxG1;
+            Texture2D<float> _ClaxDepth;
+
+            float4 CompareFrag(float4 positionCS : SV_POSITION) : SV_Target
+            {
+                int3 p = int3((int2)floor(positionCS.xy), 0);
+                return CompareShade(p.xy, _ClaxG0.Load(p), _ClaxG1.Load(p), _ClaxDepth.Load(p));
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CompareNative"
+            Tags { "LightMode" = "ClaxCompareNative" }
+            Cull Off
+            ZTest Always
+            ZWrite Off
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma only_renderers vulkan
+            #pragma multi_compile _ CLAX_G1_OCT8
+            #pragma vertex CompareVert
+            #pragma fragment CompareFrag
+            #include "HLSLSupport.cginc"
+            #include "ClaxComparison.hlsl"
+
+            UNITY_DECLARE_FRAMEBUFFER_INPUT_FLOAT(0);
+            UNITY_DECLARE_FRAMEBUFFER_INPUT_FLOAT(1);
+            UNITY_DECLARE_FRAMEBUFFER_INPUT_FLOAT(2);
+
+            float4 CompareFrag(float4 positionCS : SV_POSITION) : SV_Target
+            {
+                float4 g0 = UNITY_READ_FRAMEBUFFER_INPUT(0, positionCS);
+                float4 g1 = UNITY_READ_FRAMEBUFFER_INPUT(1, positionCS);
+                float4 depth = UNITY_READ_FRAMEBUFFER_INPUT(2, positionCS);
+                return CompareShade((int2)floor(positionCS.xy), g0, g1, depth.x);
+            }
+            ENDHLSL
+        }
     }
     FallBack Off
 }

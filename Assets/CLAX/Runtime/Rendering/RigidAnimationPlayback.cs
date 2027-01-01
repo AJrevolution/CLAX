@@ -190,6 +190,21 @@ namespace CLAX.Rendering
             return new Step(tick, time, frame, dispatched);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal long NextComparisonBase()
+        {
+            if (_rate != 8 || _idleFrames != 16 || _pulseFrames != 8 || !_pulses || _tickOverride != -1)
+                throw new InvalidOperationException("Comparison requires live 8 Hz idle and scripted pulses.");
+            return checked((_lastTick / 64L + 1L) * 64L);
+        }
+
+        internal Step RecordAt(CommandBuffer commands, long tick)
+        {
+            bool changed = RecordUpdate(commands, _states, _lastTick, tick);
+            return new Step(tick, Time.timeAsDouble, Time.frameCount, changed);
+        }
+#endif
+
         internal bool RecordUpdate(CommandBuffer commands, GraphicsBuffer states, long previous, long target)
         {
             if (previous < 0 || target < previous)

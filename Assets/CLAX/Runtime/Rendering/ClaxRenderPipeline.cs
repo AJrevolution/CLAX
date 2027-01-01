@@ -228,6 +228,7 @@ namespace CLAX.Rendering
                 ArenaScenario scenario = Application.isPlaying && camera.cameraType == CameraType.Game
                     ? _stored?.Scenario : null;
                 ticket = scenario?.Ticket ?? 0;
+                var comparison = scenario?.ActiveComparison;
                 if (ticket != 0)
                 {
                     agents = scenario.ActiveOwner;
@@ -254,16 +255,31 @@ namespace CLAX.Rendering
                 }
 
                 bool eligible = game && hasCullingParameters;
-                bool native = eligible && _nativeLighting != null &&
-                    _nativeLighting.TryPrepare(camera, _gpuInstances, cullingResults);
-                bool stored = eligible && _stored != null &&
-                    _stored.TryPrepare(camera, agents, cullingResults);
+                bool native, stored;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (comparison != null)
+                {
+                    native = false;
+                    stored = eligible && comparison.Prepare(camera, cullingResults);
+                }
+                else
+#endif
+                {
+                    native = eligible && _nativeLighting != null &&
+                        _nativeLighting.TryPrepare(camera, _gpuInstances, cullingResults);
+                    stored = eligible && _stored != null &&
+                        _stored.TryPrepare(camera, agents, cullingResults);
+                }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 ArenaScenario.Sample? candidate = null;
                 if (stored && scenario != null && (scenario.Owns || camera.CompareTag("MainCamera")))
                 {
-                    _stored.StageScenario(camera, agents, ticket, ScenarioBlock(camera));
+                    if (comparison != null)
+                        scenario.Stage(camera, new ArenaScenario.Setup(comparison, agents, ticket),
+                            ScenarioBlock(camera));
+                    else
+                        _stored.StageScenario(camera, agents, ticket, ScenarioBlock(camera));
                     candidate = scenario.Candidate;
                 }
                 if (ticket != 0 && (!stored || !scenario.Staged(ticket)))
@@ -325,51 +341,62 @@ namespace CLAX.Rendering
                     opaqueList = context.CreateRendererList(ref listParameters);
                 }
 
-                if (native)
-                    _nativeLighting.BeginGeometry(_commands);
-                else if (stored)
-                    _stored.BeginGeometry(_commands);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (comparison != null)
+                {
+                    comparison.Record(_commands, camera, opaqueList, agents, ref submission, candidate.Value);
+                }
                 else
-                {
-                    _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
-                    _commands.SetViewport(camera.pixelRect);
-                    Color clearColor = camera.backgroundColor;
-                    if (QualitySettings.activeColorSpace == ColorSpace.Linear)
-                        clearColor = clearColor.linear;
-                    clearColor.a = 1f;
-                    _commands.ClearRenderTarget(true, true, clearColor);
-                }
-
-                if (hasCullingParameters)
-                {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                    bool bindCrowd = _stored?.Scenario != null;
-                    if (bindCrowd)
-                    {
-                        DuelScore.Crowd(stored ? candidate : null, out Vector4 left, out Vector4 right);
-                        _commands.SetGlobalVector(RiseLeftId, left);
-                        _commands.SetGlobalVector(RiseRightId, right);
-                    }
 #endif
-                    _commands.DrawRendererList(opaqueList);
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-                    if (bindCrowd)
-                    {
-                        _commands.SetGlobalVector(RiseLeftId, Vector4.zero);
-                        _commands.SetGlobalVector(RiseRightId, Vector4.zero);
-                    }
-#endif
-                    if (recordedInstances)
-                        agents.RecordDraw(_commands, deferred, ref submission);
-
+                {
                     if (native)
-                        _nativeLighting.LightAndPresent(_commands, camera);
+                        _nativeLighting.BeginGeometry(_commands);
                     else if (stored)
-                        _stored.Present(_commands, camera);
+                        _stored.BeginGeometry(_commands);
+                    else
+                    {
+                        _commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                        _commands.SetViewport(camera.pixelRect);
+                        Color clearColor = camera.backgroundColor;
+                        if (QualitySettings.activeColorSpace == ColorSpace.Linear)
+                            clearColor = clearColor.linear;
+                        clearColor.a = 1f;
+                        _commands.ClearRenderTarget(true, true, clearColor);
+                    }
+
+                    if (hasCullingParameters)
+                    {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                        bool bindCrowd = _stored?.Scenario != null;
+                        if (bindCrowd)
+                        {
+                            DuelScore.Crowd(stored ? candidate : null, out Vector4 left, out Vector4 right);
+                            _commands.SetGlobalVector(RiseLeftId, left);
+                            _commands.SetGlobalVector(RiseRightId, right);
+                        }
+#endif
+                        _commands.DrawRendererList(opaqueList);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                        if (bindCrowd)
+                        {
+                            _commands.SetGlobalVector(RiseLeftId, Vector4.zero);
+                            _commands.SetGlobalVector(RiseRightId, Vector4.zero);
+                        }
+#endif
+                        if (recordedInstances)
+                            agents.RecordDraw(_commands, deferred, ref submission);
+
+                        if (native)
+                            _nativeLighting.LightAndPresent(_commands, camera);
+                        else if (stored)
+                            _stored.Present(_commands, camera);
+                    }
                 }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (ticket != 0 && (!scenario.Staged(ticket) || !ReferenceEquals(agents, scenario.ActiveOwner)))
+                if (ticket != 0 && (!scenario.Staged(ticket) || !ReferenceEquals(agents, scenario.ActiveOwner) ||
+                    (comparison != null && (!comparison.Recorded(ticket) ||
+                        scenario.FrameFault(camera, ticket, agents, ScenarioBlock(camera)) != null))))
                 {
                     DiscardScenario(camera, "Scenario changed during recording");
                     return;
@@ -390,7 +417,12 @@ namespace CLAX.Rendering
                             submission.animation.tick);
 #endif
                 }
-
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (comparison != null)
+                    comparison.Commit(camera, agents, ticket, submission.passName,
+                        submission.animation.tick, ScenarioBlock(camera));
+                else
+#endif
                 if (native)
                     _nativeLighting.ReportSubmitted(recordedInstances ? submission.passName : "None");
                 else if (stored)

@@ -180,6 +180,7 @@ namespace CLAX.Rendering
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal bool ComparisonReady => Matches(_texture);
         internal GraphicsFormat ActualFormat => _texture.graphicsFormat;
         internal int TextureVersion { get; private set; }
 #endif
