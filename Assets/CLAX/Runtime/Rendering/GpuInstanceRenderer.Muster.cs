@@ -10,6 +10,8 @@ namespace CLAX.Rendering
         private const string MusterKernel = "BuildMusterFormation";
         private static readonly int MusterTickId = Shader.PropertyToID("_MusterTick");
         private bool _muster;
+        private const string FusedMusterKernel = "BuildAndCullMuster";
+        private int _fusedMusterKernel = -1;
         private int _musterKernel = -1;
         private GraphicsBuffer _musterOutput;
 
@@ -17,7 +19,7 @@ namespace CLAX.Rendering
         internal string GeometryPass => StoredPassName;
         internal int GeometryIndex => _storedPass;
 
-        private string CheckKernel(int count, out int kernel)
+        private string CheckKernel(int count, out int kernel, string name = MusterKernel)
         {
             kernel = -1;
             if (count != 512 && count != 2048)
@@ -25,13 +27,27 @@ namespace CLAX.Rendering
             if (!SystemInfo.supportsComputeShaders || SystemInfo.maxComputeBufferInputsCompute < 3 ||
                 SystemInfo.maxComputeBufferInputsVertex < 4 || (long)count * Stride > SystemInfo.maxGraphicsBufferSize)
                 return "Insufficient compute or buffer capacity";
-            if (!_motionShader || !_motionShader.HasKernel(MusterKernel))
-                return "Missing BuildMusterFormation";
-            kernel = _motionShader.FindKernel(MusterKernel);
-            if (kernel < 0 || !_motionShader.IsSupported(kernel))
-                return "Muster kernel unsupported";
-            _motionShader.GetKernelThreadGroupSizes(kernel, out uint x, out uint y, out uint z);
-            return x == 64 && y == 1 && z == 1 ? null : "Muster requires 64 x 1 x 1 threads";
+            if (!_motionShader || !_motionShader.HasKernel(name))
+                return "Missing " + name;
+        
+            int index = _motionShader.FindKernel(name);
+            if (index < 0 || !_motionShader.IsSupported(index))
+                return name + " unsupported";
+            _motionShader.GetKernelThreadGroupSizes(index, out uint x, out uint y, out uint z);
+            if (x != 64 || y != 1 || z != 1)
+                return name + " requires 64 x 1 x 1 threads";
+        
+            kernel = index;
+            return null;
+        }
+        
+        internal string PrepareFusedMuster()
+        {
+            _fusedMusterKernel = -1;
+            if (_count != 2048 || !ValidMuster())
+                return "Fused Muster requires the 2K comparison owner";
+        
+            return CheckKernel(_count, out _fusedMusterKernel, FusedMusterKernel);
         }
 
         internal string MusterBlock(int count)
@@ -140,11 +156,32 @@ namespace CLAX.Rendering
             commands.EndSample("CLAX Muster Formation");
         }
 
+        private void RecordFusedMuster(CommandBuffer commands, int tick)
+        {
+            int kernel = _fusedMusterKernel;
+            if (!ValidMuster() || _count != 2048 || (uint)tick >= ArenaFieldEvents.EndTick ||
+                kernel < 0)
+                throw new InvalidOperationException("Invalid fused Muster dispatch");
+        
+            commands.BeginSample("CLAX Muster Fused");
+            commands.SetBufferCounterValue(_visibleIndices, 0u);
+            commands.SetComputeBufferParam(_motionShader, kernel, RestInstancesId, _buffer);
+            commands.SetComputeBufferParam(_motionShader, kernel, InstancesId, _musterOutput);
+            commands.SetComputeBufferParam(_motionShader, kernel, VisibleIndicesId, _visibleIndices);
+            commands.SetComputeIntParam(_motionShader, LogicalCountId, _count);
+            commands.SetComputeIntParam(_motionShader, MusterTickId, tick);
+            commands.SetComputeVectorArrayParam(_motionShader, FrustumPlanesId, _packedPlanes);
+            commands.SetComputeVectorParam(_motionShader, MeshSphereId, _meshSphere);
+            commands.DispatchCompute(_motionShader, kernel, _count / 64, 1, 1);
+            commands.EndSample("CLAX Muster Fused");
+        }
+
         private void ReleaseMuster()
         {
             _musterOutput?.Dispose();
             _musterOutput = null;
             _musterKernel = -1;
+            _fusedMusterKernel = -1;
         }
     }
 }

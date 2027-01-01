@@ -1,11 +1,14 @@
 #pragma kernel UpdateInstances
 #pragma kernel BuildDuelFormation
-
 #pragma kernel BuildMusterFormation
+#pragma kernel BuildAndCullMuster
+
 #include "../InstanceData.hlsl"
+#include "InstanceVisibility.hlsl"
 
 StructuredBuffer<InstanceData> _RestInstances;
 RWStructuredBuffer<InstanceData> _Instances;
+AppendStructuredBuffer<uint> _VisibleIndices;
 uint _LogicalCount;
 float _Phase;
 
@@ -67,16 +70,10 @@ void BuildDuelFormation(uint3 dispatchThreadID : SV_DispatchThreadID)
 
 int _MusterTick;
 
-[numthreads(64, 1, 1)]
-void BuildMusterFormation(uint3 dispatchThreadID : SV_DispatchThreadID)
+InstanceData EvaluateMuster(InstanceData root, int tick)
 {
-    uint id = dispatchThreadID.x;
-    if (id >= _LogicalCount)
-        return;
-
-    InstanceData root = _RestInstances[id];
     float row = round((root.positionScale.z + 3.0) * 0.5);
-    float q = (float) _MusterTick + 3.0 * row;
+    float q = (float) tick + 3.0 * row;
     float a = smoothstep(108.0, 120.0, q) * (1.0 - smoothstep(126.0, 146.0, q));
     if (a > 0.0)
     {
@@ -86,5 +83,28 @@ void BuildMusterFormation(uint3 dispatchThreadID : SV_DispatchThreadID)
         float4 yaw = float4(0.0, sin(halfYaw), 0.0, cos(halfYaw));
         root.rotation = normalize(MultiplyQuaternions(yaw, root.rotation));
     }
+    return root;
+}
+
+[numthreads(64, 1, 1)]
+void BuildMusterFormation(uint3 dispatchThreadID : SV_DispatchThreadID)
+{
+    uint id = dispatchThreadID.x;
+    if (id >= _LogicalCount)
+        return;
+
+    _Instances[id] = EvaluateMuster(_RestInstances[id], _MusterTick);
+}
+
+[numthreads(64, 1, 1)]
+void BuildAndCullMuster(uint3 tid : SV_DispatchThreadID)
+{
+    uint id = tid.x;
+    if (id >= _LogicalCount)
+        return;
+
+    InstanceData root = EvaluateMuster(_RestInstances[id], _MusterTick);
     _Instances[id] = root;
+    if (IsVisible(root))
+        _VisibleIndices.Append(id);
 }

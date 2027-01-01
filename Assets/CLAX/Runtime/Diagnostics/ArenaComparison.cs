@@ -2,6 +2,7 @@
 namespace CLAX.Rendering
 {
     internal enum ComparisonRoute { None, SF, SC, NF, NC }
+    internal enum MusterExperiment { None, Split, Fused }
 
     internal static class ArenaComparison
     {

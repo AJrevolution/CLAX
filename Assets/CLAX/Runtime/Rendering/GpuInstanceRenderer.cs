@@ -188,7 +188,7 @@ namespace CLAX.Rendering
 
         public bool TryPrepareFrame(Camera camera, CommandBuffer commands,
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            ArenaScenario.Sample? candidate,
+        ArenaScenario.Sample? candidate,
 #endif
         out Submission submission)
         {
@@ -201,41 +201,59 @@ namespace CLAX.Rendering
 
             GraphicsBuffer roots = _buffer;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (_muster && (!candidate.HasValue || !candidate.Value.Run.IsDense ||
-                candidate.Value.Run.Count != _count || !ValidMuster()))
-                return false;
-
-            if (candidate.HasValue && candidate.Value.Musters)
+        bool fusedRecorded = false;
+        if (_muster && (!candidate.HasValue || !candidate.Value.Run.IsDense ||
+            candidate.Value.Run.Count != _count || !ValidMuster()))
+            return false;
+    
+        if (candidate.HasValue && candidate.Value.Musters)
+        {
+            var sample = candidate.Value;
+            if (sample.Run.Experiment == MusterExperiment.Fused)
             {
-                RecordMuster(commands, candidate.Value.Local);
-                roots = _musterOutput;
-            }
-            else if (candidate.HasValue && candidate.Value.Moves)
-            {
-                submission.duelError = RecordDuel(commands, candidate.Value.Local);
-                if (submission.duelError == null)
-                    roots = _duelOutput;
+                RecordFusedMuster(commands, sample.Local);
+                fusedRecorded = true;
             }
             else
+            {
+                RecordMuster(commands, sample.Local);
+            }
+            roots = _musterOutput;
+        }
+        else if (candidate.HasValue && candidate.Value.Moves)
+        {
+            submission.duelError = RecordDuel(commands, candidate.Value.Local);
+            if (submission.duelError == null)
+                roots = _duelOutput;
+        }
+        else
 #endif
             {
                 submission.recordedMotion = TryRecordMotion(commands);
             }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            submission.roots = roots;
+        submission.roots = roots;
 #endif
             if (_animation != null)
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                if (candidate.HasValue && candidate.Value.Run.Route != ComparisonRoute.None)
-                    submission.animation = _animation.RecordAt(commands, candidate.Value.Pose);
-                else
+        if (candidate.HasValue && candidate.Value.Run.Route != ComparisonRoute.None)
+            submission.animation = _animation.RecordAt(commands, candidate.Value.Pose);
+        else
 #endif
                 submission.animation = _animation.Record(commands);
             }
+
             if (_enableCulling)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (fusedRecorded)
+            commands.CopyCounterValue(_visibleIndices, _indirectArgs, ArgsInstanceCountOffset);
+        else
+#endif
                 RecordCulling(commands, roots);
+            }
 
             return true;
         }

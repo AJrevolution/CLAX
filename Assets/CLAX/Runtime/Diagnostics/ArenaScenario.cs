@@ -47,6 +47,11 @@ namespace CLAX.Rendering
             new ProfilerMarker("CLAX Demo Begin 6B NC Field WIDE Muster2048 Moonlit")
         };
 
+        private static readonly ProfilerMarker SplitStart =
+            new ProfilerMarker("CLAX Demo Begin 6C Split NF Field WIDE Muster2048 Moonlit");
+        private static readonly ProfilerMarker FusedStart =
+            new ProfilerMarker("CLAX Demo Begin 6C Fused NF Field WIDE Muster2048 Moonlit");
+
         private static ProfilerMarker[] BuildStarts()
         {
             string[] looks = { "", " Foundry", " Moonlit", " FinalRound" };
@@ -105,6 +110,7 @@ namespace CLAX.Rendering
             internal Formation Movement;
             internal LightingLook Look;
             internal ComparisonRoute Route;
+            internal MusterExperiment Experiment;
         }
 
         internal readonly struct Plan
@@ -124,6 +130,7 @@ namespace CLAX.Rendering
             internal readonly int Baked;
             internal readonly Operation Action;
             internal readonly ComparisonRoute Route;
+            internal readonly MusterExperiment Experiment;
 
             internal string Crowd => Environment != ArenaEnvironment.Stadium ? "Off" :
                 Wave ? "Wave" : "Static";
@@ -138,6 +145,7 @@ namespace CLAX.Rendering
                 Look = selection.Look;
                 Action = action;
                 Route = selection.Route;
+                Experiment = selection.Experiment;
                 Baked = baked;
                 bool dense = IsMuster(selection.Movement);
                 Count = Population(selection.Movement, sourceCount);
@@ -493,6 +501,14 @@ namespace CLAX.Rendering
 
         private string SelectionBlock(DiagnosticCameraPresets presets, Selection selection, string duelBlock)
         {
+        if (selection.Experiment != MusterExperiment.None)
+        {
+            if (selection.Experiment != MusterExperiment.Split &&
+                selection.Experiment != MusterExperiment.Fused)
+                return "Unknown Muster experiment";
+            if (selection.Route != ComparisonRoute.NF)
+                return "Muster experiments require Native Full";
+        }
             if (selection.Route != ComparisonRoute.None)
             {
                 if (!ArenaComparison.Fixed(selection))
@@ -631,6 +647,12 @@ namespace CLAX.Rendering
             string reason = owner.PrepareScenario(intended, _plan.IsDense);
             if (reason != null)
                 return reason;
+            if (_plan.Experiment == MusterExperiment.Fused)
+            {
+                reason = owner.PrepareFusedMuster();
+                if (reason != null)
+                    return reason;
+            }
             _expected = new Setup(_latest, owner, _plan.Number);
             _mask = camera.cullingMask;
             _scene = camera.gameObject.scene;
@@ -861,6 +883,11 @@ namespace CLAX.Rendering
 
         private ProfilerMarker BeginMarker()
         {
+        if (_plan.Experiment == MusterExperiment.Split)
+            return SplitStart;
+        if (_plan.Experiment == MusterExperiment.Fused)
+            return FusedStart;
+
             if (_plan.Route != ComparisonRoute.None)
                 return ComparisonStarts[(int)_plan.Route - 1];
             int venue = _plan.Environment == ArenaEnvironment.Stadium ? 9 : 0;
@@ -892,6 +919,8 @@ namespace CLAX.Rendering
                 $"Crowd={_plan.Crowd} BakedSpectators={_plan.Baked} Requested={_plan.Count} ";
             if (_plan.Route != ComparisonRoute.None)
             {
+                if (_plan.Experiment != MusterExperiment.None)
+                    request += $"Experiment={_plan.Experiment} ";
                 request += $"Selected={_plan.Route} PoseBase={Number(_poseBase)} " +
                     (_plan.Action == Operation.Inspect ? "Held=311/1/131/82 " : "Live=8Hz ");
                 request += _armedPass == null ? "Executed=Unavailable " : _frozen.Comparison.Describe() + " ";
@@ -928,10 +957,13 @@ namespace CLAX.Rendering
                 $"{ArenaLightingScore.Label(_plan.Look)} | {detail}";
             if (_plan.Route != ComparisonRoute.None)
             {
+                string choice = _plan.Experiment == MusterExperiment.None
+                    ? _plan.Route.ToString()
+                    : $"6C {_plan.Experiment} {_plan.Route}";
                 if (complete)
-                    _completed = $"{_plan.Route} | {_id} | {detail}";
+                    _completed = $"{choice} | {_id} | {detail}";
                 else if (result == "Invalid" || reason != "operator")
-                    _comparisonIssue = $"{_plan.Route} | {detail}";
+                    _comparisonIssue = $"{choice} | {detail}";
             }
             string measured = $"FirstMeasured={Number(_firstMeasured)} LastMeasured={Number(_lastMeasured)} " +
                 $"LastMeasuredAnimation={Number(_lastMeasuredAnimation)} ";
